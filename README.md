@@ -1,62 +1,94 @@
-# CamBridge
+# CamBridge 🌉📷
+**Yerel Ağ Üzerinden Kamera Görüntüsü Aktarımı**<br />
+*Windows bilgisayarınızdaki web kamerasını aynı yerel ağdaki başka bir Windows bilgisayarda izleyin.*
 
-CamBridge, kameranızın görüntüsünü aynı yerel ağdaki başka bir Windows
-bilgisayarda izlemenizi sağlar. İnternet bağlantısı gerekmez.
+<p align="center">
+  <img src="assests/images/camBridge.png" alt="CamBridge logosu" width="130" />
+</p>
 
-## Başlatma
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078d4?style=for-the-badge&logo=windows" alt="Windows 10 ve 11" />
+  <img src="https://img.shields.io/badge/Arayüz-PySide6-41cd52?style=for-the-badge&logo=qt" alt="PySide6 arayüzü" />
+  <img src="https://img.shields.io/badge/Görüntü-OpenCV-5c3ee8?style=for-the-badge&logo=opencv" alt="OpenCV görüntü işleme" />
+  <img src="https://img.shields.io/badge/Aktarım-TCP%20%7C%20JPEG-2ea44f?style=for-the-badge" alt="TCP ve JPEG aktarımı" />
+  <img src="https://img.shields.io/badge/Ağ-Yerel%20ağ-orange?style=for-the-badge" alt="Yerel ağ bağlantısı" />
+</p>
 
-CamBridge'i Microsoft Store'dan yükleyin. GitHub Releases sayfasında proje
-kaynak kodları ve mağaza yayını için hazırlanan dosya bulunur.
+---
 
-Windows Güvenlik Duvarı izin isterse CamBridge'e yalnızca **Özel ağlarda**
-erişim verin. Genel ağlarda izin vermeyin.
+## 📌 Genel Bakış
 
-## Görüntüyü gönderme
+**CamBridge**, bilgisayarınıza bağlı web kamerasının görüntüsünü aynı yerel ağdaki başka bir Windows bilgisayara aktarır. Görüntüyü gönderen bilgisayarda **Gönderici**, izleyen bilgisayarda **Alıcı** sekmesini kullanın; alıcıya göndericinin IP adresini ve o yayın için oluşturulan 6 haneli PIN'i girin.
 
-1. Kamera bağlı bilgisayarda **Gönderici** sekmesini açın.
-2. Listeden kameranızı seçin. Listeyi tazelemek için **Cihazları Yenile**'ye basın.
-3. İsterseniz çözünürlük, FPS ve port ayarlarını değiştirin.
-4. **Yayını Başlat**'a basın. Ekranda yeni bir bağlantı PIN'i görünür.
-   **IP'yi Kopyala** düğmesiyle bu bilgisayarın adresini kopyalayın.
-   60 FPS seçildiğinde kamera seçili çözünürlükte bunu sağlayamazsa CamBridge
-   veya bilgisayar görüntüyü yeterince hızlı işleyemezse CamBridge otomatik
-   olarak 480p'ye geçer.
+Aktarım TCP üzerinden JPEG kareleriyle yapılır. Kamera görüntüsü internet üzerinden bir servise gönderilmez; bağlantı için iki bilgisayarın erişilebilir bir yerel ağda olması gerekir.
 
-## Görüntüyü izleme
+---
+
+## ✨ Öne Çıkan Özellikler
+
+- 📷 **Kamera seçimi ve önizleme:** Windows'un tanıdığı kameraları listeler; canlı yerel önizleme ve aygıt bilgilerini gösterir.
+- 🎥 **Esnek görüntü ayarları:** `480p`, `720p` veya `1080p` çözünürlük ile `15`, `24`, `30` ya da `60 FPS` hedefi seçin.
+- ⚡ **Güncel kare aktarımı:** Eski kareleri kuyrukta biriktirmek yerine en yeni kareyi tutarak gecikme birikmesini sınırlar.
+- 🔄 **60 FPS için otomatik uyarlama:** Kamera veya bilgisayar seçilen çözünürlükte 60 FPS sağlayamazsa CamBridge 480p'yi dener. 480p'de de yeterli hız sağlanamazsa hata bildirir.
+- 🔐 **Yayın başına PIN:** Her yayın başlatıldığında yeni bir 6 haneli PIN oluşturulur. PIN doğrulaması olmayan bağlantılara görüntü gönderilmez.
+- 📊 **Alıcı durumu ve FPS bilgisi:** Bağlantı durumunu ve alınan görüntünün yaklaşık FPS değerini arayüzde takip edin.
+- 📱 **Telefon ve sanal kamera desteği:** Windows'un kamera aygıtı olarak tanıdığı telefon kameralarını ve OBS gibi uygulamaların sanal kameralarını kullanın.
+
+---
+
+## 🚀 Hızlı Başlangıç
+
+Görüntüyü gönderecek ve alacak iki bilgisayarda da CamBridge'in güncel sürümünü açın.
+
+### Görüntüyü gönderme
+
+1. Kameranın bağlı olduğu bilgisayarda **Gönderici** sekmesini açın.
+2. Kameranızı seçin. Kamera listede görünmüyorsa **Cihazları Yenile**'ye basın.
+3. Çözünürlük, hedef FPS ve TCP portunu ayarlayın. Varsayılan port `5000`'dir.
+4. **Yayını Başlat**'a basın. Ekrandaki IP adresini ve yeni PIN'i alıcı bilgisayara iletin. İsterseniz **IP'yi Kopyala** ve **PIN'i Kopyala** düğmelerini kullanın.
+
+### Görüntüyü izleme
 
 1. Diğer bilgisayarda **Alıcı** sekmesini açın.
-2. Göndericiden aldığınız IP adresini ve göndericide görünen 6 haneli PIN'i
-   girin. Port iki bilgisayarda da aynı olmalı; varsayılan değer `5000`'dir.
-3. **Bağlan**'a basın. Bağlantı durumu ve görüntü pencerede gösterilir.
-4. İzlemeyi bitirince **Bağlantıyı Kes**'e basın. Gönderici bilgisayarda
-   **Yayını Durdur** ile yayını kapatın.
+2. Göndericide gösterilen IP adresini, aynı portu ve 6 haneli PIN'i girin.
+3. **Bağlan**'a basın. Görüntü ve bağlantı FPS'i pencerede gösterilir.
+4. İşiniz bittiğinde alıcıda **Bağlantıyı Kes**, göndericide **Yayını Durdur** düğmesine basın.
 
-İki bilgisayar aynı Wi-Fi veya kablolu yerel ağa bağlı olmalıdır. Göndericinin
-IP adresini alıcıya elle girmeniz gerekir. PIN koruması için iki bilgisayarda da
-CamBridge'in güncel sürümü yüklü olmalıdır.
+İlk bağlantıda Windows Güvenlik Duvarı izin isterse CamBridge'e yalnızca **Özel ağlarda** erişim verin. Genel ağlarda erişime izin vermeyin.
 
-## Sanal kamera ve telefon kullanımı
+---
 
-OBS gibi bir sanal kamerayı veya telefonu kullanmak için önce ilgili uygulama
-ya da telefon özelliğiyle aygıtı Windows'a kamera olarak bağlayın. Sonra CamBridge
-üzerinde **Cihazları Yenile**'ye basıp listeden aygıt adını seçin. Yardım için
-**Telefon / sanal kamera** düğmesine basın. Windows'un kamera olarak tanımadığı
-aygıtlar listede görünmez.
+## 🎛️ Ayarlar
 
-## Sorun giderme
+| Ayar | Seçenekler / Varsayılan | Açıklama |
+| :--- | :--- | :--- |
+| **Kamera aygıtı** | Windows'un tanıdığı aygıtlar | Kullanılacak fiziksel kamera, telefon kamerası veya sanal kamera. |
+| **Çözünürlük** | `720p` varsayılan; `480p`, `1080p` | Kameradan alınan ve JPEG olarak aktarılan kare boyutu. |
+| **Hedef FPS** | `30` varsayılan; `15`, `24`, `60` | Kameradan istenen kare hızı. 60 FPS için gerekirse çözünürlük 480p'ye düşürülür. |
+| **TCP portu** | `5000` | Gönderici ve alıcıda aynı olmalıdır. Portu değiştirirseniz güvenlik duvarı kuralını da kontrol edin. |
 
-- **Kamera listede yok:** Windows kamera izinlerini kontrol edin, kamerayı
-  kullanan diğer uygulamaları kapatın ve **Cihazları Yenile**'ye basın.
-- **Alıcı bağlanamıyor:** İki bilgisayarın aynı yerel ağda olduğunu, IP adresinin
-  doğru olduğunu ve portların eşleştiğini kontrol edin. Güvenlik duvarında
-  CamBridge'e Özel ağlar için izin verin.
-- **Görüntü gelmiyor:** Göndericide durumun yayın başladığını gösterdiğini
-  doğrulayın; gerekirse yayını durdurup yeniden başlatın.
+### Telefon veya sanal kamera kullanımı
 
-## Gizlilik
+Telefonu USB ya da Wi-Fi webcam uygulamasıyla (ör. Windows Phone Link, DroidCam veya Iriun), sanal kamerayı ise ilgili uygulamasından başlatıp Windows'a kamera aygıtı olarak tanıtın. Ardından CamBridge'de **Cihazları Yenile**'ye basıp listeden seçin. Yalnızca Windows'un kamera olarak sunduğu aygıtlar görünür.
 
-PIN, her yayın başlatıldığında yenilenir ve yalnızca PIN'i bilen cihazların
-bağlanmasına izin verir. Görüntü aktarımı şifrelenmez; CamBridge'i yalnızca
-güvendiğiniz yerel ağlarda kullanın.
+---
 
-Gizlilik politikası: https://cambridge.kontrolde.com/privacy
+## 🛠️ Sorun Giderme
+
+- **Kamera listede yok:** Windows kamera izinlerini kontrol edin, kamerayı kullanan diğer uygulamaları kapatın ve **Cihazları Yenile**'ye basın.
+- **Alıcı bağlanamıyor:** Bilgisayarların aynı yerel ağda ve IP adresinin doğru olduğunu kontrol edin. Port iki tarafta aynı olmalı; güvenlik duvarında CamBridge'e Özel ağ erişimi verin.
+- **PIN kabul edilmiyor:** Göndericideki mevcut yayının PIN'ini kullanın. Yayını yeniden başlatmak PIN'i değiştirir.
+- **Görüntü gelmiyor veya yavaş:** Gönderici durumunun yayının açık olduğunu doğrulayın; çözünürlüğü düşürüp yeniden deneyin. 60 FPS seçiliyse, kameranın 480p'de de yeterli FPS sağlayıp sağlayamadığını kontrol edin.
+- **Telefon veya sanal kamera görünmüyor:** Önce ilgili uygulamada kamerayı başlatın ve Windows'un aygıtı kamera olarak gördüğünü doğrulayın.
+
+---
+
+## 🔒 Gizlilik ve Ağ Güvenliği
+
+Görüntü aktarımı doğrudan iki bilgisayar arasında yerel ağ üzerinden yapılır; CamBridge görüntüyü şifrelemez. PIN, yayın sırasında istemcinin kimliğini doğrulamak için kullanılır ancak aktarımı şifreli hale getirmez. Bu nedenle CamBridge'i yalnızca güvendiğiniz ağlarda kullanın ve Windows Güvenlik Duvarı'nda **Genel ağlara** erişim vermeyin.
+
+Gizlilik politikası: [cambridge.kontrolde.com/privacy](https://cambridge.kontrolde.com/privacy)
+
+## 📜 Lisans ve Katkı
+
+CamBridge, [MIT Lisansı](LICENSE) kapsamında yayımlanır. Üçüncü taraf bileşenlerin lisansları için [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) dosyasına bakın. Hata bildirimleri ve katkılar için [GitHub deposunu](https://github.com/acarslck/cambridge) ziyaret edebilirsiniz.
