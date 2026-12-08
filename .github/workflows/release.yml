@@ -49,12 +49,32 @@ jobs:
           --collect-all cv2_enumerate_cameras
           main.py
 
+      - name: Build Microsoft Store MSIX
+        run: >-
+          python msix/build_msix.py
+          --version "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+
+      - name: Prepare release notes
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "Release tag must use the v1.2.3 format."
+          }
+          $notes = git for-each-ref --format='%(contents)' "refs/tags/$env:RELEASE_TAG"
+          if ([string]::IsNullOrWhiteSpace(($notes -join "`n"))) {
+            $notes = "CamBridge $env:RELEASE_TAG"
+          }
+          $notes | Set-Content -Path release-notes.md -Encoding utf8
+
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          generate_release_notes: true
+          body_path: release-notes.md
           files: |
             dist/CamBridge.exe
+            dist/CamBridge.msix
             LICENSE
             THIRD_PARTY_NOTICES.md

@@ -53,3 +53,5 @@ aygıtlar listede görünmez.
 
 Bu sürümde PIN ile koruma yoktur. Aynı ağdaki diğer cihazlar yayına erişebilir;
 CamBridge'i yalnızca güvendiğiniz yerel ağlarda kullanın.
+
+Gizlilik politikası: https://cambridge.kontrolde.com/privacy

@@ -1,0 +1,17 @@
+{
+  "name": "cambridge-privacy-site",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "npm run build && sirv dist --host 127.0.0.1 --port 4173 --single"
+  },
+  "devDependencies": {
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "sirv-cli": "^3.0.1"
+  }
+}

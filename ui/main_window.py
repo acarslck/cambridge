@@ -36,7 +36,7 @@ class MainWindow(QMainWindow):
             Path(__file__).resolve().parents[1]
             / "assests"
             / "images"
-            / "camBridge.png"
+            / "camBridge.ico"
         )
         app_icon = QIcon(str(icon_path))
         if app_icon.isNull():
