@@ -7,7 +7,7 @@ import threading
 import cv2
 import numpy as np
 
-from core.protocol import receive_frame
+from core.protocol import authenticate_with_pin, receive_frame
 
 
 def _window_is_visible(window_name: str) -> bool:
@@ -17,8 +17,13 @@ def _window_is_visible(window_name: str) -> bool:
         return False
 
 
-def run_receiver(host: str, port: int) -> None:
+def run_receiver(host: str, port: int, pin: str) -> None:
     connection = socket.create_connection((host, port), timeout=5)
+    try:
+        authenticate_with_pin(connection, pin)
+    except (ConnectionError, OSError, ValueError):
+        connection.close()
+        raise
     connection.settimeout(None)
     print(f"{host}:{port} adresine bağlandı. Pencereyi X, q veya Esc ile kapatabilirsiniz.")
 

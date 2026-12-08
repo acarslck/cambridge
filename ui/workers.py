@@ -9,9 +9,9 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QThread, Signal
 
-from core.camera import Camera
+from core.camera import MIN_60_FPS, Camera
 from core.devices import list_cameras
-from core.protocol import receive_frame
+from core.protocol import authenticate_with_pin, generate_pin, receive_frame
 from core.sender import SenderServer
 from utils.network import local_ip
 
@@ -30,6 +30,8 @@ class CameraListWorker(QThread):
 class SenderWorker(QThread):
     status_changed = Signal(str)
     failed = Signal(str)
+    pin_changed = Signal(str)
+    resolution_changed = Signal(int, int)
 
     def __init__(
         self,
@@ -59,26 +61,39 @@ class SenderWorker(QThread):
         except queue.Empty:
             return None
 
-    def run(self) -> None:
-        camera = Camera(
+    def _create_camera(self, width: int, height: int) -> Camera:
+        return Camera(
             camera_index=self.camera_index,
-            width=self.width,
-            height=self.height,
+            width=width,
+            height=height,
             fps=self.fps,
             backend=self.camera_backend,
             camera_name=self.camera_name,
         )
-        server = SenderServer(port=self.port)
+
+    def run(self) -> None:
+        camera = self._create_camera(self.width, self.height)
+        pin = generate_pin()
+        server = SenderServer(port=self.port, pin=pin)
         camera_started = False
         server_started = False
         failure: str | None = None
         try:
             camera.start()
             camera_started = True
+            resolution_note = ""
+            if (camera.width, camera.height) != (self.width, self.height):
+                self.resolution_changed.emit(camera.width, camera.height)
+                resolution_note = " (60 FPS için kamera 480p'ye geçirildi)"
             port = server.start()
             server_started = True
-            self.status_changed.emit(f"Yayın açık: {local_ip()}:{port}")
+            self.pin_changed.emit(pin)
+            self.status_changed.emit(
+                f"Yayın açık: {local_ip()}:{port}{resolution_note}"
+            )
 
+            fps_window_started = time.monotonic()
+            fps_window_frames = 0
             while not self.isInterruptionRequested():
                 frame = camera.read(timeout=0.5)
                 if frame is None:
@@ -92,6 +107,32 @@ class SenderWorker(QThread):
                     raise RuntimeError("Kare JPEG olarak kodlanamadı.")
                 server.publish(encoded.tobytes())
                 self._store_frame(frame)
+                fps_window_frames += 1
+
+                elapsed = time.monotonic() - fps_window_started
+                if self.fps == 60 and elapsed >= 1:
+                    sent_fps = fps_window_frames / elapsed
+                    fps_window_started = time.monotonic()
+                    fps_window_frames = 0
+                    if sent_fps < MIN_60_FPS:
+                        if (camera.width, camera.height) == (640, 480):
+                            raise RuntimeError(
+                                "Kamera veya bilgisayar 480p çözünürlükte de "
+                                f"60 FPS sağlayamadı (ölçülen: {sent_fps:.0f} FPS)."
+                            )
+
+                        camera.stop()
+                        camera_started = False
+                        camera = self._create_camera(640, 480)
+                        camera.start()
+                        camera_started = True
+                        fps_window_started = time.monotonic()
+                        fps_window_frames = 0
+                        self.resolution_changed.emit(camera.width, camera.height)
+                        resolution_note = " (60 FPS için kamera 480p'ye geçirildi)"
+                        self.status_changed.emit(
+                            f"Yayın açık: {local_ip()}:{port}{resolution_note}"
+                        )
         except (OSError, RuntimeError, ValueError, cv2.error) as error:
             failure = str(error)
         finally:
@@ -121,10 +162,11 @@ class ReceiverWorker(QThread):
     failed = Signal(str)
     fps_changed = Signal(float)
 
-    def __init__(self, host: str, port: int) -> None:
+    def __init__(self, host: str, port: int, pin: str) -> None:
         super().__init__()
         self.host = host
         self.port = port
+        self.pin = pin
         self._frames: queue.Queue[np.ndarray] = queue.Queue(maxsize=1)
         self._socket: socket.socket | None = None
         self._socket_lock = threading.Lock()
@@ -151,6 +193,7 @@ class ReceiverWorker(QThread):
         failure: str | None = None
         try:
             connection = socket.create_connection((self.host, self.port), timeout=5)
+            authenticate_with_pin(connection, self.pin)
             connection.settimeout(None)
             with self._socket_lock:
                 self._socket = connection

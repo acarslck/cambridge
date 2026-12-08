@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from core.protocol import validate_pin
 from ui.workers import CameraListWorker, ReceiverWorker, SenderWorker
 from utils.network import local_ip
 
@@ -31,7 +32,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("CamBridge")
-        self.setMinimumSize(760, 600)
+        self.setFixedSize(760, 600)
         icon_path = (
             Path(__file__).resolve().parents[1]
             / "assests"
@@ -56,7 +57,7 @@ class MainWindow(QMainWindow):
 
         self._preview_timer = QTimer(self)
         self._preview_timer.timeout.connect(self._update_previews)
-        self._preview_timer.start(33)
+        self._preview_timer.start(16)
         QTimer.singleShot(0, self._refresh_cameras)
 
     def _build_sender_tab(self) -> QWidget:
@@ -89,14 +90,9 @@ class MainWindow(QMainWindow):
         form.addRow("Çözünürlük:", self.resolution)
 
         self.sender_fps = QComboBox()
-        self.sender_fps.addItems(["15", "24", "30"])
+        self.sender_fps.addItems(["15", "24", "30", "60"])
         self.sender_fps.setCurrentText("30")
         form.addRow("Hedef FPS:", self.sender_fps)
-
-        self.quality = QSpinBox()
-        self.quality.setRange(50, 95)
-        self.quality.setValue(80)
-        form.addRow("JPEG kalitesi:", self.quality)
 
         self.sender_port = QSpinBox()
         self.sender_port.setRange(1, 65535)
@@ -105,15 +101,44 @@ class MainWindow(QMainWindow):
         layout.addLayout(form)
 
         address_row = QHBoxLayout()
-        address_row.addWidget(QLabel("Alıcıda kullanılacak IP adresi:"))
+        address_section = QVBoxLayout()
+        address_section.setContentsMargins(0, 0, 0, 0)
+        address_section.addWidget(QLabel("Alıcıda kullanılacak IP adresi:"))
         self.local_address = QLineEdit(local_ip())
         self.local_address.setReadOnly(True)
-        address_row.addWidget(self.local_address)
+        self.local_address.setFixedHeight(42)
+        address_controls = QHBoxLayout()
+        address_controls.addWidget(self.local_address)
         self.copy_address_button = QPushButton("IP'yi Kopyala")
+        self.copy_address_button.setFixedSize(110, 42)
         self.copy_address_button.clicked.connect(
             lambda: QApplication.clipboard().setText(self.local_address.text())
         )
-        address_row.addWidget(self.copy_address_button)
+        address_controls.addWidget(self.copy_address_button)
+        address_section.addLayout(address_controls)
+        address_row.addLayout(address_section, stretch=1)
+
+        pin_section = QVBoxLayout()
+        pin_section.setContentsMargins(0, 0, 0, 0)
+        pin_section.addWidget(QLabel("Bağlantı PIN'i:"))
+        pin_controls = QHBoxLayout()
+        self.sender_pin = QLineEdit("------")
+        self.sender_pin.setReadOnly(True)
+        self.sender_pin.setMaxLength(6)
+        self.sender_pin.setFixedSize(150, 42)
+        self.sender_pin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.sender_pin.setStyleSheet("font-size: 18px; font-weight: bold;")
+        pin_controls.addWidget(self.sender_pin)
+        self.copy_pin_button = QPushButton("PIN'i Kopyala")
+        self.copy_pin_button.setFixedSize(110, 42)
+        self.copy_pin_button.setEnabled(False)
+        self.copy_pin_button.clicked.connect(
+            lambda: QApplication.clipboard().setText(self.sender_pin.text())
+        )
+        pin_controls.addWidget(self.copy_pin_button)
+        pin_section.addLayout(pin_controls)
+        address_row.addSpacing(12)
+        address_row.addLayout(pin_section)
         layout.addLayout(address_row)
 
         self.sender_status = QLabel("Hazır. Yayını başlatmak için butona basın.")
@@ -154,14 +179,19 @@ class MainWindow(QMainWindow):
         self.receiver_port.setRange(1, 65535)
         self.receiver_port.setValue(5000)
         form.addRow("TCP portu:", self.receiver_port)
+        self.receiver_pin = QLineEdit()
+        self.receiver_pin.setMaxLength(6)
+        self.receiver_pin.setEchoMode(QLineEdit.EchoMode.Password)
+        self.receiver_pin.setPlaceholderText("6 haneli PIN")
+        form.addRow("Gönderici PIN'i:", self.receiver_pin)
         layout.addLayout(form)
 
-        layout.addWidget(
-            QLabel(
-                "Gönderici bilgisayarındaki IP adresini girin. "
-                "Varsayılan port 5000; iki bilgisayarda da aynı port kullanılmalı."
-            )
+        self.receiver_hint = QLabel(
+            "Bağlanmak için göndericinin IP adresi ve ekranda görünen PIN gerekir. "
+            "Varsayılan port 5000; iki bilgisayarda da aynı olmalı."
         )
+        self.receiver_hint.setWordWrap(True)
+        layout.addWidget(self.receiver_hint)
         self.receiver_status = QLabel("Bağlı değil.")
         self.receiver_status.setWordWrap(True)
         layout.addWidget(self.receiver_status)
@@ -283,16 +313,21 @@ class MainWindow(QMainWindow):
         if device is None:
             self.sender_status.setText("Önce kullanılabilir bir kamera aygıtı seçin.")
             return
+        self.sender_pin.setText("------")
         width, height = self.resolution.currentData()
         self._sender_worker = SenderWorker(
             camera_index=device.index,
             width=width,
             height=height,
             fps=int(self.sender_fps.currentText()),
-            quality=self.quality.value(),
+            quality=80,
             port=self.sender_port.value(),
             camera_backend=device.backend,
             camera_name=device.name,
+        )
+        self._sender_worker.pin_changed.connect(self._sender_pin_ready)
+        self._sender_worker.resolution_changed.connect(
+            self._sender_resolution_changed
         )
         self._sender_worker.status_changed.connect(self.sender_status.setText)
         self._sender_worker.failed.connect(
@@ -304,6 +339,22 @@ class MainWindow(QMainWindow):
         self.sender_status.setText("Kamera başlatılıyor…")
         self._sender_worker.start()
 
+    def _sender_pin_ready(self, pin: str) -> None:
+        self.sender_pin.setText(pin)
+        self.copy_pin_button.setEnabled(True)
+        QMessageBox.information(
+            self,
+            "Yayın başladı",
+            f"Bağlantı PIN'iniz: {pin}\n\n"
+            "Alıcı bilgisayarda bu PIN'i girin.",
+        )
+
+    def _sender_resolution_changed(self, width: int, height: int) -> None:
+        for index in range(self.resolution.count()):
+            if self.resolution.itemData(index) == (width, height):
+                self.resolution.setCurrentIndex(index)
+                return
+
     def _stop_sender(self) -> None:
         if self._sender_worker is not None and self._sender_worker.isRunning():
             self._sender_worker.requestInterruption()
@@ -312,6 +363,8 @@ class MainWindow(QMainWindow):
     def _sender_finished(self) -> None:
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
+        self.sender_pin.setText("------")
+        self.copy_pin_button.setEnabled(False)
         self.sender_preview.setPixmap(QPixmap())
         self.sender_preview.setText("Yerel kamera önizlemesi")
         self._sender_worker = None
@@ -324,8 +377,19 @@ class MainWindow(QMainWindow):
             self.receiver_status.setText("Bağlanmak için göndericinin IP adresini girin.")
             self.receiver_host.setFocus()
             return
+        pin = self.receiver_pin.text().strip()
+        try:
+            validate_pin(pin)
+        except ValueError as error:
+            self.receiver_status.setText(str(error))
+            self.receiver_pin.setFocus()
+            return
 
-        self._receiver_worker = ReceiverWorker(host, self.receiver_port.value())
+        self._receiver_worker = ReceiverWorker(
+            host,
+            self.receiver_port.value(),
+            pin,
+        )
         self._receiver_worker.status_changed.connect(self.receiver_status.setText)
         self._receiver_worker.failed.connect(
             lambda message: self.receiver_status.setText(f"Bağlantı hatası: {message}")

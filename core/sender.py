@@ -3,13 +3,21 @@
 import socket
 import threading
 
-from core.protocol import send_frame
+from core.protocol import send_frame, validate_pin, verify_receiver_pin
 
 
 class SenderServer:
-    def __init__(self, host: str = "0.0.0.0", port: int = 5000) -> None:
+    def __init__(
+        self,
+        host: str = "0.0.0.0",
+        port: int = 5000,
+        *,
+        pin: str,
+    ) -> None:
+        validate_pin(pin)
         self.host = host
         self.port = port
+        self.pin = pin
         self._stop_event = threading.Event()
         self._condition = threading.Condition()
         self._latest_frame: bytes | None = None
@@ -85,6 +93,11 @@ class SenderServer:
     ) -> None:
         last_sequence = 0
         try:
+            connection.settimeout(5)
+            if not verify_receiver_pin(connection, self.pin):
+                raise PermissionError("Alıcı için girilen PIN yanlış.")
+            connection.settimeout(None)
+
             while not self._stop_event.is_set():
                 with self._condition:
                     self._condition.wait_for(

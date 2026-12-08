@@ -2,9 +2,13 @@
 
 import queue
 import threading
+import time
 
 import cv2
 import numpy as np
+
+MIN_60_FPS = 57
+_CAMERA_WARMUP_FRAMES = 5
 
 
 class Camera:
@@ -60,20 +64,29 @@ class Camera:
     def _capture_loop(self) -> None:
         capture = None
         try:
-            capture = cv2.VideoCapture(self.camera_index, self.backend)
-            if not capture.isOpened():
-                raise RuntimeError(
-                    f"'{self.camera_name}' açılamadı. Kameranın bağlı ve başka "
-                    "bir uygulama tarafından kullanılmıyor olduğunu kontrol edin."
-                )
+            capture = self._open_capture(self.width, self.height)
+            if self.fps == 60:
+                measured_fps, frame = self._measure_fps(capture)
+                if measured_fps < MIN_60_FPS:
+                    if (self.width, self.height) == (640, 480):
+                        raise RuntimeError(
+                            f"Kamera 480p çözünürlükte de 60 FPS sağlayamadı "
+                            f"(ölçülen: {measured_fps:.0f} FPS)."
+                        )
 
-            capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-            capture.set(cv2.CAP_PROP_FPS, self.fps)
-
-            ok, frame = capture.read()
-            if not ok:
-                raise RuntimeError("Kameradan görüntü alınamadı.")
+                    capture.release()
+                    self.width, self.height = 640, 480
+                    capture = self._open_capture(self.width, self.height)
+                    measured_fps, frame = self._measure_fps(capture)
+                    if measured_fps < MIN_60_FPS:
+                        raise RuntimeError(
+                            f"Kamera 480p çözünürlükte de 60 FPS sağlayamadı "
+                            f"(ölçülen: {measured_fps:.0f} FPS)."
+                        )
+            else:
+                ok, frame = capture.read()
+                if not ok:
+                    raise RuntimeError("Kameradan görüntü alınamadı.")
 
             self._store_frame(frame)
             self._ready_event.set()
@@ -89,6 +102,41 @@ class Camera:
         finally:
             if capture is not None:
                 capture.release()
+
+    def _open_capture(self, width: int, height: int) -> cv2.VideoCapture:
+        capture = cv2.VideoCapture(self.camera_index, self.backend)
+        if not capture.isOpened():
+            capture.release()
+            raise RuntimeError(
+                f"'{self.camera_name}' açılamadı. Kameranın bağlı ve başka "
+                "bir uygulama tarafından kullanılmıyor olduğunu kontrol edin."
+            )
+
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        capture.set(cv2.CAP_PROP_FPS, self.fps)
+        return capture
+
+    @staticmethod
+    def _measure_fps(capture: cv2.VideoCapture) -> tuple[float, np.ndarray]:
+        frame = None
+        for _ in range(_CAMERA_WARMUP_FRAMES):
+            ok, frame = capture.read()
+            if not ok:
+                raise RuntimeError("Kameradan görüntü alınamadı.")
+        assert frame is not None
+
+        started = time.monotonic()
+        frame_count = 0
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                raise RuntimeError("Kamera görüntüsü kesildi.")
+            frame_count += 1
+            elapsed = time.monotonic() - started
+            if elapsed >= 1:
+                assert frame is not None
+                return frame_count / elapsed, frame
 
     def _store_frame(self, frame: np.ndarray) -> None:
         if self._frames.full():

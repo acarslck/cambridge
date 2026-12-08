@@ -1,11 +1,13 @@
 """CamBridge desktop and command-line application."""
 
 import argparse
+import getpass
 import sys
 
 import cv2
 
 from core.camera import Camera
+from core.protocol import generate_pin
 from core.receiver import run_receiver
 from core.sender import SenderServer
 from utils.network import local_ip
@@ -25,7 +27,8 @@ def run_sender(args: argparse.Namespace) -> None:
         height=args.height,
         fps=args.fps,
     )
-    server = SenderServer(host=args.bind, port=args.port)
+    pin = generate_pin()
+    server = SenderServer(host=args.bind, port=args.port, pin=pin)
     camera_started = False
     server_started = False
 
@@ -40,8 +43,10 @@ def run_sender(args: argparse.Namespace) -> None:
         )
         print(
             f"Yayın başladı: {local_ip()}:{port} "
-            f"(kamera {args.camera}, {args.width}x{args.height}, hedef {args.fps} FPS)"
+            f"(kamera {args.camera}, {camera.width}x{camera.height}, "
+            f"hedef {args.fps} FPS)"
         )
+        print(f"Alıcıya girilecek PIN: {pin}")
         print("Önizleme penceresini X, q veya Esc ile kapatıp yayını durdurabilirsiniz.")
 
         window_name = "CamBridge - Gonderici Onizleme"
@@ -89,7 +94,12 @@ def build_parser() -> argparse.ArgumentParser:
     sender.add_argument("--port", type=int, default=5000, help="TCP portu (varsayılan: 5000)")
     sender.add_argument("--width", type=int, default=1280, help="Kare genişliği")
     sender.add_argument("--height", type=int, default=720, help="Kare yüksekliği")
-    sender.add_argument("--fps", type=int, default=30, help="Kamera hedef FPS değeri")
+    sender.add_argument(
+        "--fps",
+        type=int,
+        default=30,
+        help="Kamera hedef FPS değeri (varsayılan: 30; 60 da kullanılabilir)",
+    )
     sender.add_argument(
         "--quality",
         type=int,
@@ -117,7 +127,8 @@ def main() -> int:
         if args.command == "send":
             run_sender(args)
         else:
-            run_receiver(args.host, args.port)
+            pin = getpass.getpass("Göndericide görünen 6 haneli PIN: ")
+            run_receiver(args.host, args.port, pin)
     except (OSError, RuntimeError, ConnectionError, ValueError, cv2.error) as error:
         print(f"Hata: {error}", file=sys.stderr)
         return 1

@@ -1,10 +1,51 @@
-"""Length-prefixed JPEG frame protocol used over TCP."""
+"""PIN authentication and length-prefixed JPEG frames over TCP."""
 
+import hashlib
+import hmac
+import secrets
 import socket
 import struct
 
 MAX_FRAME_SIZE = 20 * 1024 * 1024
 _HEADER = struct.Struct("!I")
+_PIN_LENGTH = 6
+_AUTH_CHALLENGE_SIZE = 32
+_AUTH_ACCEPTED = b"\x01"
+_AUTH_REJECTED = b"\x00"
+
+
+def generate_pin() -> str:
+    return f"{secrets.randbelow(10**_PIN_LENGTH):0{_PIN_LENGTH}d}"
+
+
+def validate_pin(pin: str) -> None:
+    if len(pin) != _PIN_LENGTH or not pin.isascii() or not pin.isdigit():
+        raise ValueError("PIN 6 haneli olmalı.")
+
+
+def verify_receiver_pin(connection: socket.socket, pin: str) -> bool:
+    validate_pin(pin)
+    challenge = secrets.token_bytes(_AUTH_CHALLENGE_SIZE)
+    connection.sendall(challenge)
+
+    response = _receive_exactly(connection, hashlib.sha256().digest_size)
+    assert response is not None
+    expected = hmac.new(pin.encode("ascii"), challenge, hashlib.sha256).digest()
+    accepted = hmac.compare_digest(response, expected)
+    connection.sendall(_AUTH_ACCEPTED if accepted else _AUTH_REJECTED)
+    return accepted
+
+
+def authenticate_with_pin(connection: socket.socket, pin: str) -> None:
+    validate_pin(pin)
+    challenge = _receive_exactly(connection, _AUTH_CHALLENGE_SIZE)
+    assert challenge is not None
+    response = hmac.new(pin.encode("ascii"), challenge, hashlib.sha256).digest()
+    connection.sendall(response)
+
+    result = _receive_exactly(connection, 1)
+    if result != _AUTH_ACCEPTED:
+        raise PermissionError("PIN yanlış. Göndericide gösterilen PIN'i kontrol edin.")
 
 
 def send_frame(connection: socket.socket, jpeg_data: bytes) -> None:
