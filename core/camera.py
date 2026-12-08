@@ -11,6 +11,10 @@ MIN_60_FPS = 57
 _CAMERA_WARMUP_FRAMES = 5
 
 
+def correct_camera_orientation(frame: np.ndarray) -> np.ndarray:
+    return cv2.flip(frame, 1)
+
+
 class Camera:
     """Capture frames continuously while keeping only the newest frame."""
 

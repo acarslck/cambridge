@@ -17,10 +17,13 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
+    QWizard,
+    QWizardPage,
 )
 
 from core.protocol import validate_pin
@@ -46,9 +49,12 @@ class MainWindow(QMainWindow):
         application = QApplication.instance()
         if application is not None:
             application.setWindowIcon(app_icon)
+        self.setStyleSheet(self._minimal_stylesheet())
         self._camera_worker: CameraListWorker | None = None
         self._sender_worker: SenderWorker | None = None
         self._receiver_worker: ReceiverWorker | None = None
+        self.receiver_obs_preview: QLabel | None = None
+        self._obs_setup_wizard: QWizard | None = None
 
         tabs = QTabWidget()
         tabs.addTab(self._build_sender_tab(), "Gönderici")
@@ -60,10 +66,127 @@ class MainWindow(QMainWindow):
         self._preview_timer.start(16)
         QTimer.singleShot(0, self._refresh_cameras)
 
+    @staticmethod
+    def _minimal_stylesheet() -> str:
+        image_dir = Path(__file__).resolve().parents[1] / "assests" / "images"
+        down_arrow = (image_dir / "chevron-down.svg").as_posix()
+        up_arrow = (image_dir / "chevron-up.svg").as_posix()
+        return """
+            QMainWindow, QWidget {
+                background: #171a20;
+                color: #e7eaf0;
+                font-size: 13px;
+            }
+            QTabWidget::pane {
+                border: 0;
+            }
+            QTabBar::tab {
+                padding: 8px 18px;
+                margin: 4px 2px 0 2px;
+                border: 0;
+                border-radius: 6px;
+                color: #adb4c0;
+            }
+            QTabBar::tab:selected {
+                background: #242933;
+                color: #ffffff;
+            }
+            QLineEdit, QComboBox, QSpinBox {
+                min-height: 38px;
+                padding: 0 9px;
+                border: 1px solid #343a46;
+                border-radius: 7px;
+                background: #20242c;
+                selection-background-color: #4d78a8;
+            }
+            QLineEdit:focus, QComboBox:focus, QSpinBox:focus {
+                border-color: #6f9ac7;
+            }
+            QComboBox::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 26px;
+                border-left: 1px solid #343a46;
+                background: #242933;
+                border-top-right-radius: 6px;
+                border-bottom-right-radius: 6px;
+            }
+            QComboBox::drop-down:hover,
+            QSpinBox::up-button:hover,
+            QSpinBox::down-button:hover {
+                background: #303642;
+            }
+            QComboBox::down-arrow {
+                image: url("%s");
+                width: 12px;
+                height: 12px;
+            }
+            QSpinBox::up-button, QSpinBox::down-button {
+                subcontrol-origin: border;
+                right: 1px;
+                width: 22px;
+                height: 17px;
+                border-left: 1px solid #343a46;
+                background: #242933;
+            }
+            QSpinBox::up-button {
+                subcontrol-position: top right;
+                border-bottom: 1px solid #343a46;
+                border-top-right-radius: 6px;
+            }
+            QSpinBox::down-button {
+                subcontrol-position: bottom right;
+                border-bottom-right-radius: 6px;
+            }
+            QSpinBox::up-arrow {
+                image: url("%s");
+                width: 10px;
+                height: 10px;
+            }
+            QSpinBox::down-arrow {
+                image: url("%s");
+                width: 10px;
+                height: 10px;
+            }
+            QPushButton {
+                min-height: 38px;
+                padding: 0 12px;
+                border: 1px solid #343a46;
+                border-radius: 7px;
+                background: #242933;
+            }
+            QPushButton:hover {
+                background: #303642;
+            }
+            QPushButton:disabled {
+                color: #777e89;
+                background: #1d2027;
+            }
+            QPushButton#helpButton {
+                min-height: 42px;
+                padding: 0;
+                font-weight: 700;
+                color: #adb4c0;
+            }
+            QLabel#senderStatus {
+                min-height: 42px;
+                padding: 8px 10px;
+                border: 1px solid #343a46;
+                border-radius: 7px;
+                background: #20242c;
+            }
+            QLabel {
+                color: #cbd1dc;
+            }
+        """ % (down_arrow, up_arrow, down_arrow)
+
     def _build_sender_tab(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(8)
         form = QFormLayout()
+        form.setSpacing(8)
 
         camera_row = QHBoxLayout()
         self.camera_select = QComboBox()
@@ -73,7 +196,10 @@ class MainWindow(QMainWindow):
         self.refresh_cameras_button = QPushButton("Cihazları Yenile")
         self.refresh_cameras_button.clicked.connect(self._refresh_cameras)
         camera_row.addWidget(self.refresh_cameras_button)
-        self.show_camera_help_button = QPushButton("Telefon / sanal kamera")
+        self.show_camera_help_button = QPushButton("?")
+        self.show_camera_help_button.setObjectName("helpButton")
+        self.show_camera_help_button.setToolTip("Telefon veya sanal kamera kullanımı")
+        self.show_camera_help_button.setFixedSize(42, 42)
         self.show_camera_help_button.clicked.connect(self._show_camera_help)
         camera_row.addWidget(self.show_camera_help_button)
         form.addRow("Kamera aygıtı:", camera_row)
@@ -81,24 +207,35 @@ class MainWindow(QMainWindow):
         self.camera_details = QLabel("Cihaz bilgisi bekleniyor.")
         self.camera_details.setWordWrap(True)
         form.addRow("Aygıt bilgisi:", self.camera_details)
+        layout.addLayout(form)
 
         self.resolution = QComboBox()
         self.resolution.addItem("480p (640 × 480)", (640, 480))
         self.resolution.addItem("720p (1280 × 720)", (1280, 720))
         self.resolution.addItem("1080p (1920 × 1080)", (1920, 1080))
         self.resolution.setCurrentIndex(1)
-        form.addRow("Çözünürlük:", self.resolution)
 
         self.sender_fps = QComboBox()
         self.sender_fps.addItems(["15", "24", "30", "60"])
         self.sender_fps.setCurrentText("30")
-        form.addRow("Hedef FPS:", self.sender_fps)
 
         self.sender_port = QSpinBox()
         self.sender_port.setRange(1, 65535)
         self.sender_port.setValue(5000)
-        form.addRow("TCP portu:", self.sender_port)
-        layout.addLayout(form)
+
+        settings_row = QHBoxLayout()
+        settings_row.setSpacing(12)
+        for label, control in (
+            ("Çözünürlük:", self.resolution),
+            ("Hedef FPS:", self.sender_fps),
+            ("TCP portu:", self.sender_port),
+        ):
+            setting = QVBoxLayout()
+            setting.setContentsMargins(0, 0, 0, 0)
+            setting.addWidget(QLabel(label))
+            setting.addWidget(control)
+            settings_row.addLayout(setting, stretch=1)
+        layout.addLayout(settings_row)
 
         address_row = QHBoxLayout()
         address_section = QVBoxLayout()
@@ -141,35 +278,48 @@ class MainWindow(QMainWindow):
         address_row.addLayout(pin_section)
         layout.addLayout(address_row)
 
-        self.sender_status = QLabel("Hazır. Yayını başlatmak için butona basın.")
-        self.sender_status.setWordWrap(True)
-        layout.addWidget(self.sender_status)
+        preview_row = QHBoxLayout()
+        preview_row.setSpacing(12)
+        self.sender_preview = self._make_preview("Yerel kamera önizlemesi")
+        preview_row.addWidget(self.sender_preview, stretch=1)
 
-        buttons = QHBoxLayout()
+        sender_controls = QVBoxLayout()
+        sender_controls.setContentsMargins(0, 0, 0, 0)
+        sender_controls.setSpacing(8)
+        self.sender_status = QLabel("Hazır.")
+        self.sender_status.setObjectName("senderStatus")
+        self.sender_status.setWordWrap(True)
+        sender_controls.addWidget(self.sender_status)
+        self.sender_receiver_status = QLabel("Alıcı bağlı değil.")
+        self.sender_receiver_status.setWordWrap(True)
+        sender_controls.addWidget(self.sender_receiver_status)
+
         self.start_button = QPushButton("Yayını Başlat")
         self.start_button.setEnabled(False)
+        self.start_button.setMinimumHeight(42)
         self.start_button.clicked.connect(self._start_sender)
         self.stop_button = QPushButton("Yayını Durdur")
         self.stop_button.setEnabled(False)
+        self.stop_button.setMinimumHeight(42)
         self.stop_button.clicked.connect(self._stop_sender)
-        buttons.addWidget(self.start_button)
-        buttons.addWidget(self.stop_button)
-        layout.addLayout(buttons)
+        sender_controls.addWidget(self.start_button)
+        sender_controls.addWidget(self.stop_button)
+        sender_controls.addStretch(1)
 
-        self.sender_preview = self._make_preview("Yerel kamera önizlemesi")
-        layout.addWidget(self.sender_preview, stretch=1)
-        layout.addWidget(
-            QLabel(
-                "İpucu: Gönderici ve alıcı aynı yerel ağda olmalı. "
-                "Güvenlik duvarı sorarsa Özel ağlara izin verin."
-            )
-        )
+        preview_controls = QWidget()
+        preview_controls.setFixedWidth(170)
+        preview_controls.setLayout(sender_controls)
+        preview_row.addWidget(preview_controls)
+        layout.addLayout(preview_row, stretch=1)
         return page
 
     def _build_receiver_tab(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(8)
         form = QFormLayout()
+        form.setSpacing(8)
 
         self.receiver_host = QLineEdit()
         self.receiver_host.setPlaceholderText("Örn. 192.168.1.25")
@@ -186,12 +336,9 @@ class MainWindow(QMainWindow):
         form.addRow("Gönderici PIN'i:", self.receiver_pin)
         layout.addLayout(form)
 
-        self.receiver_hint = QLabel(
-            "Bağlanmak için göndericinin IP adresi ve ekranda görünen PIN gerekir. "
-            "Varsayılan port 5000; iki bilgisayarda da aynı olmalı."
-        )
+        self.receiver_hint = QLabel()
         self.receiver_hint.setWordWrap(True)
-        layout.addWidget(self.receiver_hint)
+        self.receiver_hint.hide()
         self.receiver_status = QLabel("Bağlı değil.")
         self.receiver_status.setWordWrap(True)
         layout.addWidget(self.receiver_status)
@@ -204,8 +351,11 @@ class MainWindow(QMainWindow):
         self.disconnect_button = QPushButton("Bağlantıyı Kes")
         self.disconnect_button.setEnabled(False)
         self.disconnect_button.clicked.connect(self._stop_receiver)
+        self.obs_preview_button = QPushButton("OBS Önizlemesini Aç")
+        self.obs_preview_button.clicked.connect(self._open_obs_preview)
         buttons.addWidget(self.connect_button)
         buttons.addWidget(self.disconnect_button)
+        buttons.addWidget(self.obs_preview_button)
         layout.addLayout(buttons)
 
         self.receiver_preview = self._make_preview("Alınan görüntü")
@@ -216,8 +366,19 @@ class MainWindow(QMainWindow):
     def _make_preview(text: str) -> QLabel:
         label = QLabel(text)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setMinimumSize(480, 270)
-        label.setStyleSheet("QLabel { background: #202020; color: #eeeeee; }")
+        label.setMinimumSize(360, 200)
+        label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+        label.setStyleSheet(
+            "QLabel {"
+            " background: #0f1115;"
+            " color: #8e96a3;"
+            " border: 1px solid #2d323b;"
+            " border-radius: 8px;"
+            "}"
+        )
         return label
 
     def _refresh_cameras(self) -> None:
@@ -330,6 +491,9 @@ class MainWindow(QMainWindow):
             self._sender_resolution_changed
         )
         self._sender_worker.status_changed.connect(self.sender_status.setText)
+        self._sender_worker.receiver_status_changed.connect(
+            self.sender_receiver_status.setText
+        )
         self._sender_worker.failed.connect(
             lambda message: self.sender_status.setText(f"Hata: {message}")
         )
@@ -337,6 +501,7 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         self.sender_status.setText("Kamera başlatılıyor…")
+        self.sender_receiver_status.setText("Alıcı bağlı değil.")
         self._sender_worker.start()
 
     def _sender_pin_ready(self, pin: str) -> None:
@@ -365,6 +530,7 @@ class MainWindow(QMainWindow):
         self.stop_button.setEnabled(False)
         self.sender_pin.setText("------")
         self.copy_pin_button.setEnabled(False)
+        self.sender_receiver_status.setText("Alıcı bağlı değil.")
         self.sender_preview.setPixmap(QPixmap())
         self.sender_preview.setText("Yerel kamera önizlemesi")
         self._sender_worker = None
@@ -390,9 +556,11 @@ class MainWindow(QMainWindow):
             self.receiver_port.value(),
             pin,
         )
-        self._receiver_worker.status_changed.connect(self.receiver_status.setText)
+        self._receiver_worker.status_changed.connect(
+            self._receiver_status_changed
+        )
         self._receiver_worker.failed.connect(
-            lambda message: self.receiver_status.setText(f"Bağlantı hatası: {message}")
+            lambda message: self.receiver_status.setText(message)
         )
         self._receiver_worker.fps_changed.connect(
             lambda fps: self.receiver_fps.setText(f"FPS: {fps:.1f}")
@@ -402,6 +570,18 @@ class MainWindow(QMainWindow):
         self.disconnect_button.setEnabled(True)
         self.receiver_status.setText("Bağlanılıyor…")
         self._receiver_worker.start()
+
+    def _receiver_status_changed(self, message: str) -> None:
+        if message.startswith("Bağlandı:"):
+            self._open_obs_preview()
+            self.receiver_status.setText(
+                f"{message}\nOBS'de OBS Önizlemesini Aç düğmesine basın; "
+                "Pencere Yakalama özelliklerinde 'Pencere Eşleştirme Önceliği "
+                "(Window Match Priority)' ayarını mutlaka 'Pencere başlığı "
+                "eşleşmeli (Window title must match)' yapın."
+            )
+            return
+        self.receiver_status.setText(message)
 
     def _stop_receiver(self) -> None:
         if self._receiver_worker is not None and self._receiver_worker.isRunning():
@@ -413,17 +593,34 @@ class MainWindow(QMainWindow):
         self.disconnect_button.setEnabled(False)
         self.receiver_preview.setPixmap(QPixmap())
         self.receiver_preview.setText("Alınan görüntü")
+        if self.receiver_obs_preview is not None:
+            self.receiver_obs_preview.setPixmap(QPixmap())
+            self.receiver_obs_preview.setText("Alıcıya bağlanınca görüntü burada görünür.")
         self.receiver_fps.setText("FPS: —")
         self._receiver_worker = None
+
+    def _open_obs_preview(self) -> None:
+        if self.receiver_obs_preview is None:
+            self.receiver_obs_preview = self._make_preview(
+                "Alıcıya bağlanınca görüntü burada görünür."
+            )
+            self.receiver_obs_preview.setWindowTitle(
+                "CamBridge - Kamera Önizlemesi"
+            )
+            self.receiver_obs_preview.setMinimumSize(640, 360)
+        self.receiver_obs_preview.show()
+        self.receiver_obs_preview.raise_()
+        self.receiver_obs_preview.activateWindow()
 
     def _update_previews(self) -> None:
         if self._sender_worker is not None:
             self._show_frame(self.sender_preview, self._sender_worker.take_latest_frame())
         if self._receiver_worker is not None:
-            self._show_frame(
-                self.receiver_preview,
-                self._receiver_worker.take_latest_frame(),
-            )
+            frame = self._receiver_worker.take_latest_frame()
+            self._show_frame(self.receiver_preview, frame)
+            if frame is not None and self.receiver_obs_preview is not None:
+                if self.receiver_obs_preview.isVisible():
+                    self._show_frame(self.receiver_obs_preview, frame)
 
     @staticmethod
     def _show_frame(label: QLabel, frame: np.ndarray | None) -> None:
@@ -454,11 +651,148 @@ class MainWindow(QMainWindow):
         if self._receiver_worker is not None and self._receiver_worker.isRunning():
             self._receiver_worker.stop()
             self._receiver_worker.wait()
+        if self.receiver_obs_preview is not None:
+            self.receiver_obs_preview.close()
         event.accept()
+
+    def _show_obs_setup_wizard(self) -> None:
+        if self._obs_setup_wizard is not None:
+            self._obs_setup_wizard.raise_()
+            self._obs_setup_wizard.activateWindow()
+            return
+
+        wizard = QWizard(self)
+        wizard.setWindowTitle("Discord için OBS kurulumu")
+        wizard.setModal(False)
+        wizard.setOption(QWizard.WizardOption.IndependentPages, True)
+        pages = [
+            (
+                "Discord için kolay OBS kurulumu",
+                "CamBridge görüntüsünü Discord'da kamera olarak kullanmak "
+                "birkaç kısa adımda tamamlanır; bu sihirbaz sizi sırayla "
+                "yönlendirir. OBS Studio alıcı bilgisayarda kurulu olmalıdır. "
+                "Yalnızca ekran paylaşımı yapacaksanız OBS gerekmez.",
+            ),
+            (
+                "1. CamBridge alıcısına bağlanın",
+                "Alıcı sekmesinde göndericinin IP adresini, portunu ve PIN'ini "
+                "girip Bağlan'a basın. Bağlantı kurulunca kamera önizleme "
+                "penceresi otomatik açılır.",
+            ),
+            (
+                "2. Kamera önizlemesini açın",
+                "Alıcı sekmesindeki OBS Önizlemesini Aç düğmesine tıklayın. "
+                "Açılan ayrı pencerede yalnızca kamera görüntüsü bulunmalı; "
+                "pencere başlığı CamBridge - Kamera Önizlemesi olmalıdır.",
+            ),
+            (
+                "3. OBS'de pencere yakalama kaynağı ekleyin",
+                "OBS Kaynaklar bölümünde + düğmesine basıp Pencere Yakalama "
+                "ekleyin. Pencere olarak CamBridge - Kamera Önizlemesi'ni "
+                "seçin; ana CamBridge penceresini seçmeyin.",
+            ),
+            (
+                "4. Pencere başlığını eşleştirin",
+                "Pencere Yakalama kaynağının Özellikler bölümünde Pencere "
+                "Eşleştirme Önceliği (Window Match Priority) ayarını mutlaka "
+                "Pencere başlığı eşleşmeli (Window title must match) yapın. "
+                "Bu ayar, OBS'nin ana CamBridge penceresini seçmesini önler.",
+            ),
+            (
+                "5. OBS sanal kamerasını Discord'da seçin",
+                "OBS'de Sanal Kamerayı Başlat'a basın. Discord kamera "
+                "ayarlarında OBS Virtual Camera'yı seçin. Listede yoksa "
+                "önce OBS'de sanal kameranın çalıştığını doğrulayın, sonra "
+                "Discord'u yeniden başlatın.",
+            ),
+        ]
+        page_ids = []
+        for title, description in pages:
+            page = QWizardPage()
+            page.setTitle(title)
+            page.setProperty("instruction", description)
+            page_layout = QVBoxLayout(page)
+            page_layout.setContentsMargins(0, 0, 0, 0)
+            instruction = QLabel(description)
+            instruction.setWordWrap(True)
+            instruction.setMaximumWidth(500)
+            page_layout.addWidget(instruction)
+            page_ids.append(wizard.addPage(page))
+
+        def place_wizard_beside_main_window() -> None:
+            screen = self.screen() or QApplication.primaryScreen()
+            if screen is None:
+                return
+            available = screen.availableGeometry()
+            main_geometry = self.frameGeometry()
+            wizard_width = wizard.width()
+            wizard_height = wizard.height()
+            gap = 12
+
+            left = main_geometry.left() - wizard_width - gap
+            right = main_geometry.right() + gap
+            if left >= available.left():
+                x = left
+            elif right + wizard_width <= available.right() + 1:
+                x = right
+            else:
+                x = max(
+                    available.left(),
+                    min(left, available.right() - wizard_width + 1),
+                )
+            y = max(
+                available.top(),
+                min(
+                    main_geometry.top(),
+                    available.bottom() - wizard_height + 1,
+                ),
+            )
+            wizard.move(x, y)
+
+        button_labels = (
+            (QWizard.WizardButton.BackButton, "Geri"),
+            (QWizard.WizardButton.NextButton, "İleri"),
+            (QWizard.WizardButton.CancelButton, "İptal"),
+            (QWizard.WizardButton.FinishButton, "Tamam"),
+        )
+        for button, label in button_labels:
+            wizard.setButtonText(button, label)
+            wizard.button(button).setText(label)
+
+        def resize_to_current_page(_page_id: int | None = None) -> None:
+            page = wizard.currentPage()
+            if page is None:
+                page = wizard.page(page_ids[0])
+            if page is None:
+                return
+            page_layout = page.layout()
+            content_size = page_layout.sizeHint()
+            wizard.setFixedSize(
+                content_size.width() + 18,
+                content_size.height() + 175,
+            )
+            place_wizard_beside_main_window()
+            for button, label in button_labels:
+                wizard.button(button).setText(label)
+
+        wizard.currentIdChanged.connect(
+            lambda page_id: QTimer.singleShot(
+                0,
+                lambda: resize_to_current_page(page_id),
+            )
+        )
+        resize_to_current_page()
+        self._obs_setup_wizard = wizard
+        wizard.finished.connect(
+            lambda _result: setattr(self, "_obs_setup_wizard", None)
+        )
+        wizard.show()
+        QTimer.singleShot(0, resize_to_current_page)
 
 
 def run_app() -> int:
     app = QApplication(sys.argv)
     window = MainWindow()
     window.show()
+    QTimer.singleShot(0, window._show_obs_setup_wizard)
     return app.exec()

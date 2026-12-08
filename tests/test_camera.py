@@ -4,11 +4,18 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from core.camera import Camera
+from core.camera import Camera, correct_camera_orientation
 from main import build_parser
 
 
 class CameraFpsTests(unittest.TestCase):
+    def test_corrects_mirrored_camera_orientation(self):
+        frame = np.array([[[10, 0, 0], [20, 0, 0], [30, 0, 0]]], dtype=np.uint8)
+
+        corrected = correct_camera_orientation(frame)
+
+        np.testing.assert_array_equal(corrected, frame[:, ::-1])
+
     def test_capture_backend_receives_60_fps_request(self):
         capture = Mock()
         capture.isOpened.return_value = True

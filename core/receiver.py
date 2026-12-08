@@ -18,7 +18,18 @@ def _window_is_visible(window_name: str) -> bool:
 
 
 def run_receiver(host: str, port: int, pin: str) -> None:
-    connection = socket.create_connection((host, port), timeout=5)
+    try:
+        connection = socket.create_connection((host, port), timeout=5)
+    except (socket.timeout, TimeoutError):
+        raise ConnectionError(
+            "Yayın bulunamadı veya kapalı. Göndericinin açık, IP adresinin "
+            "doğru ve portun aynı olduğunu kontrol edin."
+        )
+    except ConnectionRefusedError:
+        raise ConnectionError(
+            "Yayın bulunamadı veya kapalı. Göndericinin açık, IP adresinin "
+            "doğru ve portun aynı olduğunu kontrol edin."
+        )
     try:
         authenticate_with_pin(connection, pin)
     except (ConnectionError, OSError, ValueError):
@@ -37,7 +48,7 @@ def run_receiver(host: str, port: int, pin: str) -> None:
             while not stop_event.is_set():
                 jpeg_data = receive_frame(connection)
                 if jpeg_data is None:
-                    raise ConnectionError("Gönderici bağlantıyı kapattı.")
+                    raise ConnectionError("Gönderici yayını durdurdu.")
 
                 frame = cv2.imdecode(
                     np.frombuffer(jpeg_data, dtype=np.uint8),

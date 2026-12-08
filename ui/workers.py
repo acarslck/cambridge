@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QThread, Signal
 
-from core.camera import MIN_60_FPS, Camera
+from core.camera import MIN_60_FPS, Camera, correct_camera_orientation
 from core.devices import list_cameras
 from core.protocol import authenticate_with_pin, generate_pin, receive_frame
 from core.sender import SenderServer
@@ -29,6 +29,7 @@ class CameraListWorker(QThread):
 
 class SenderWorker(QThread):
     status_changed = Signal(str)
+    receiver_status_changed = Signal(str)
     failed = Signal(str)
     pin_changed = Signal(str)
     resolution_changed = Signal(int, int)
@@ -74,7 +75,11 @@ class SenderWorker(QThread):
     def run(self) -> None:
         camera = self._create_camera(self.width, self.height)
         pin = generate_pin()
-        server = SenderServer(port=self.port, pin=pin)
+        server = SenderServer(
+            port=self.port,
+            pin=pin,
+            on_client_status=self.receiver_status_changed.emit,
+        )
         camera_started = False
         server_started = False
         failure: str | None = None
@@ -98,6 +103,7 @@ class SenderWorker(QThread):
                 frame = camera.read(timeout=0.5)
                 if frame is None:
                     continue
+                frame = correct_camera_orientation(frame)
                 ok, encoded = cv2.imencode(
                     ".jpg",
                     frame,
@@ -191,6 +197,7 @@ class ReceiverWorker(QThread):
     def run(self) -> None:
         connection: socket.socket | None = None
         failure: str | None = None
+        stage = "connecting"
         try:
             connection = socket.create_connection((self.host, self.port), timeout=5)
             authenticate_with_pin(connection, self.pin)
@@ -200,13 +207,14 @@ class ReceiverWorker(QThread):
             if self.isInterruptionRequested():
                 return
 
+            stage = "receiving"
             self.status_changed.emit(f"Bağlandı: {self.host}:{self.port}")
             frame_count = 0
             fps_started = time.monotonic()
             while not self.isInterruptionRequested():
                 jpeg_data = receive_frame(connection)
                 if jpeg_data is None:
-                    raise ConnectionError("Gönderici bağlantıyı kapattı.")
+                    raise ConnectionError("Gönderici yayını durdurdu.")
 
                 frame = cv2.imdecode(
                     np.frombuffer(jpeg_data, dtype=np.uint8),
@@ -222,9 +230,30 @@ class ReceiverWorker(QThread):
                     self.fps_changed.emit(frame_count / elapsed)
                     frame_count = 0
                     fps_started = time.monotonic()
+        except (socket.timeout, TimeoutError):
+            if not self.isInterruptionRequested():
+                if stage == "connecting":
+                    failure = (
+                        "Yayın bulunamadı veya kapalı. "
+                        "Göndericinin açık, IP adresinin doğru "
+                        "ve portun aynı olduğunu kontrol edin."
+                    )
+                else:
+                    failure = "Gönderici yayını durdurdu."
+        except ConnectionRefusedError:
+            if not self.isInterruptionRequested():
+                failure = (
+                    "Yayın bulunamadı veya kapalı. "
+                    "Göndericinin açık, IP adresinin doğru "
+                    "ve portun aynı olduğunu kontrol edin."
+                )
         except (OSError, ConnectionError, ValueError, cv2.error) as error:
             if not self.isInterruptionRequested():
-                failure = str(error)
+                message = str(error)
+                if "peer closed" in message.lower():
+                    failure = "Gönderici yayını durdurdu."
+                else:
+                    failure = message
         finally:
             with self._socket_lock:
                 self._socket = None

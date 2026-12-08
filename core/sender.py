@@ -2,6 +2,7 @@
 
 import socket
 import threading
+from collections.abc import Callable
 
 from core.protocol import send_frame, validate_pin, verify_receiver_pin
 
@@ -13,11 +14,13 @@ class SenderServer:
         port: int = 5000,
         *,
         pin: str,
+        on_client_status: Callable[[str], None] | None = None,
     ) -> None:
         validate_pin(pin)
         self.host = host
         self.port = port
         self.pin = pin
+        self.on_client_status = on_client_status
         self._stop_event = threading.Event()
         self._condition = threading.Condition()
         self._latest_frame: bytes | None = None
@@ -92,11 +95,17 @@ class SenderServer:
         address: tuple[str, int],
     ) -> None:
         last_sequence = 0
+        authenticated = False
         try:
             connection.settimeout(5)
             if not verify_receiver_pin(connection, self.pin):
                 raise PermissionError("Alıcı için girilen PIN yanlış.")
             connection.settimeout(None)
+            authenticated = True
+            if self.on_client_status is not None:
+                self.on_client_status(
+                    f"Alıcı bağlandı: {address[0]}:{address[1]}"
+                )
 
             while not self._stop_event.is_set():
                 with self._condition:
@@ -116,6 +125,10 @@ class SenderServer:
             if not self._stop_event.is_set():
                 print(f"Alıcı bağlantısı kapandı ({address[0]}): {error}")
         finally:
+            if authenticated and self.on_client_status is not None:
+                self.on_client_status(
+                    f"Alıcı bağlantısı kesildi: {address[0]}:{address[1]}"
+                )
             with self._clients_lock:
                 self._clients.discard(connection)
             connection.close()

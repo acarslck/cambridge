@@ -6,7 +6,7 @@ import sys
 
 import cv2
 
-from core.camera import Camera
+from core.camera import Camera, correct_camera_orientation
 from core.protocol import generate_pin
 from core.receiver import run_receiver
 from core.sender import SenderServer
@@ -57,6 +57,7 @@ def run_sender(args: argparse.Namespace) -> None:
             frame = camera.read(timeout=1)
             if frame is None:
                 continue
+            frame = correct_camera_orientation(frame)
 
             ok, encoded = cv2.imencode(
                 ".jpg",
