@@ -67,6 +67,9 @@ class MainWindowTests(unittest.TestCase):
             wizard.button(QWizard.WizardButton.CancelButton).text(),
             "İptal",
         )
+        self.assertTrue(
+            wizard.testOption(QWizard.WizardOption.NoCancelButton)
+        )
         wizard.setCurrentId(page_ids[-1])
         self.app.processEvents()
         self.assertEqual(
@@ -82,7 +85,35 @@ class MainWindowTests(unittest.TestCase):
         self.assertIn("OBS Önizlemesini Aç", page_text)
         self.assertIn("Pencere başlığı eşleşmeli", page_text)
         self.assertIn("OBS Virtual Camera", page_text)
-        wizard.reject()
+        wizard.accept()
+        window.close()
+
+    def test_obs_wizard_stays_open_and_follows_main_window_until_finish(self):
+        window = MainWindow()
+        window.move(100, 100)
+        window.show()
+        window._show_obs_setup_wizard()
+        wizard = window._obs_setup_wizard
+        self.app.processEvents()
+
+        old_wizard_position = wizard.frameGeometry().topLeft()
+        window.move(180, 140)
+        self.app.processEvents()
+        self.assertNotEqual(
+            wizard.frameGeometry().topLeft(),
+            old_wizard_position,
+        )
+
+        wizard.close()
+        self.app.processEvents()
+        self.assertTrue(wizard.isVisible())
+
+        window.close()
+        self.app.processEvents()
+        self.assertTrue(window.isVisible())
+
+        wizard.accept()
+        self.app.processEvents()
         window.close()
 
     def test_obs_preview_opens_as_a_separate_camera_only_window(self):
@@ -118,10 +149,51 @@ class MainWindowTests(unittest.TestCase):
         self.assertEqual(window._preview_timer.interval(), 16)
         window.close()
 
-    def test_sender_offers_60_fps(self):
-        window = MainWindow()
+    def test_sender_fps_is_locked_to_detected_camera_fps_and_explained(self):
+        from types import SimpleNamespace
 
-        self.assertGreaterEqual(window.sender_fps.findText("60"), 0)
+        with patch.object(MainWindow, "_refresh_cameras"):
+            window = MainWindow()
+        window.show()
+        self.app.processEvents()
+
+        self.assertFalse(window.sender_fps.isEnabled())
+        self.assertIn("sabitlenir", window.sender_fps_info.text())
+        self.assertIn("değiştirilemez", window.sender_fps.toolTip())
+
+        device = SimpleNamespace(
+            index=0,
+            name="TestCam",
+            backend=0,
+            vid=None,
+            pid=None,
+            path=None,
+        )
+        with patch.object(window, "_start_camera_fps_probe") as start_probe:
+            window._cameras_found([device])
+
+        start_probe.assert_called_once_with((0, 1280, 720, 0, "TestCam"))
+        self.assertFalse(window.start_button.isEnabled())
+
+        window._camera_fps_found(30)
+        self.app.processEvents()
+
+        self.assertFalse(window.sender_fps.isEnabled())
+        self.assertEqual(window.sender_fps.count(), 1)
+        self.assertEqual(window.sender_fps.currentText(), "30")
+        self.assertEqual(window.sender_fps.currentData(), 30)
+        self.assertTrue(window.start_button.isEnabled())
+        self.assertIn("30 FPS", window.sender_fps_info.text())
+        self.assertIn("değiştirilemez", window.sender_fps_info.text())
+        self.assertLessEqual(
+            window.sender_fps_info.geometry().bottom(),
+            window.stop_button.parentWidget().height(),
+        )
+
+        with patch.object(window, "_start_camera_fps_probe") as start_probe:
+            window.resolution.setCurrentIndex(2)
+
+        start_probe.assert_called_once_with((0, 1920, 1080, 0, "TestCam"))
         window.close()
 
     def test_sender_preview_is_left_of_action_buttons(self):
@@ -133,20 +205,112 @@ class MainWindowTests(unittest.TestCase):
         self.assertLess(preview_geometry.center().x(), start_geometry.center().x())
         window.close()
 
-    def test_sender_resolution_fps_and_port_are_side_by_side(self):
+    def test_receiver_preview_is_left_of_action_buttons(self):
+        with patch.object(MainWindow, "_refresh_cameras"):
+            window = MainWindow()
+        window.centralWidget().setCurrentIndex(1)
+        window.show()
+        self.app.processEvents()
+
+        preview_center = window.receiver_preview.mapTo(
+            window, window.receiver_preview.rect().center()
+        )
+        connect_center = window.connect_button.mapTo(
+            window, window.connect_button.rect().center()
+        )
+        connect_rect = window.connect_button.geometry()
+        disconnect_rect = window.disconnect_button.geometry()
+        obs_rect = window.obs_preview_button.geometry()
+
+        self.assertLess(preview_center.x(), connect_center.x())
+        self.assertLess(connect_rect.center().y(), disconnect_rect.center().y())
+        self.assertLess(disconnect_rect.center().y(), obs_rect.center().y())
+        self.assertLessEqual(
+            abs(connect_rect.left() - disconnect_rect.left()),
+            1,
+        )
+        self.assertLessEqual(
+            abs(disconnect_rect.left() - obs_rect.left()),
+            1,
+        )
+        window.close()
+
+    def test_receiver_port_is_next_to_ip_address(self):
+        with patch.object(MainWindow, "_refresh_cameras"):
+            window = MainWindow()
+        window.centralWidget().setCurrentIndex(1)
+        window.show()
+        self.app.processEvents()
+
+        host_rect = window.receiver_host.geometry()
+        port_rect = window.receiver_port.geometry()
+        pin_rect = window.receiver_pin.geometry()
+        connect_rect = window.connect_button.geometry()
+
+        self.assertLessEqual(abs(host_rect.center().y() - port_rect.center().y()), 1)
+        self.assertLess(host_rect.right(), port_rect.left())
+        self.assertLess(pin_rect.bottom(), connect_rect.top())
+        self.assertLessEqual(
+            abs(pin_rect.left() - connect_rect.left()),
+            1,
+        )
+        self.assertLessEqual(
+            abs(pin_rect.right() - connect_rect.right()),
+            1,
+        )
+        window.close()
+
+    def test_receiver_port_is_next_to_ip_address(self):
+        with patch.object(MainWindow, "_refresh_cameras"):
+            window = MainWindow()
+        window.centralWidget().setCurrentIndex(1)
+        window.show()
+        self.app.processEvents()
+
+        host_rect = window.receiver_host.geometry()
+        port_rect = window.receiver_port.geometry()
+        pin_rect = window.receiver_pin.geometry()
+
+        self.assertLessEqual(abs(host_rect.center().y() - port_rect.center().y()), 1)
+        self.assertLess(host_rect.right(), port_rect.left())
+        self.assertLess(pin_rect.bottom(), connect_rect.top())
+        self.assertLessEqual(
+            abs(pin_rect.left() - connect_rect.left()),
+            1,
+        )
+        self.assertLessEqual(
+            abs(pin_rect.right() - connect_rect.right()),
+            1,
+        )
+        window.close()
+
+    def test_sender_resolution_fps_and_port_are_below_action_buttons(self):
         window = MainWindow()
         window.show()
         self.app.processEvents()
 
-        centers = [
-            widget.geometry().center()
-            for widget in (window.resolution, window.sender_fps, window.sender_port)
-        ]
+        stop_bottom = window.stop_button.geometry().bottom()
+        resolution_rect = window.resolution.geometry()
+        fps_rect = window.sender_fps.geometry()
+        port_rect = window.sender_port.geometry()
 
-        self.assertLessEqual(abs(centers[0].y() - centers[1].y()), 1)
-        self.assertLessEqual(abs(centers[1].y() - centers[2].y()), 1)
-        self.assertLess(centers[0].x(), centers[1].x())
-        self.assertLess(centers[1].x(), centers[2].x())
+        self.assertGreater(resolution_rect.top(), stop_bottom)
+        self.assertGreater(fps_rect.top(), resolution_rect.bottom())
+        self.assertGreater(port_rect.top(), resolution_rect.bottom())
+        self.assertLessEqual(abs(fps_rect.center().y() - port_rect.center().y()), 1)
+        self.assertLess(fps_rect.center().x(), port_rect.center().x())
+        self.assertLessEqual(
+            abs(resolution_rect.left() - window.stop_button.geometry().left()),
+            1,
+        )
+        self.assertLessEqual(
+            abs(resolution_rect.right() - window.stop_button.geometry().right()),
+            1,
+        )
+        self.assertLessEqual(
+            port_rect.bottom(),
+            window.stop_button.parentWidget().height(),
+        )
         window.close()
 
     def test_sender_resolution_updates_after_60_fps_fallback(self):

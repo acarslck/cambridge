@@ -27,8 +27,25 @@ from PySide6.QtWidgets import (
 )
 
 from core.protocol import validate_pin
-from ui.workers import CameraListWorker, ReceiverWorker, SenderWorker
+from ui.workers import (
+    CameraFpsWorker,
+    CameraListWorker,
+    ReceiverWorker,
+    SenderWorker,
+)
 from utils.network import local_ip
+
+
+class OBSSetupWizard(QWizard):
+    def reject(self) -> None:
+        # The setup wizard can be dismissed only from its Finish button.
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        event.ignore()
+        self.raise_()
+        self.activateWindow()
 
 
 class MainWindow(QMainWindow):
@@ -53,6 +70,10 @@ class MainWindow(QMainWindow):
         self._camera_worker: CameraListWorker | None = None
         self._sender_worker: SenderWorker | None = None
         self._receiver_worker: ReceiverWorker | None = None
+        self._camera_fps_probe_worker: CameraFpsWorker | None = None
+        self._pending_camera_fps_probe: tuple[int, int, int, int, str] | None = None
+        self._camera_fps_ready = False
+        self._closing = False
         self.receiver_obs_preview: QLabel | None = None
         self._obs_setup_wizard: QWizard | None = None
 
@@ -209,34 +230,6 @@ class MainWindow(QMainWindow):
         form.addRow("Aygıt bilgisi:", self.camera_details)
         layout.addLayout(form)
 
-        self.resolution = QComboBox()
-        self.resolution.addItem("480p (640 × 480)", (640, 480))
-        self.resolution.addItem("720p (1280 × 720)", (1280, 720))
-        self.resolution.addItem("1080p (1920 × 1080)", (1920, 1080))
-        self.resolution.setCurrentIndex(1)
-
-        self.sender_fps = QComboBox()
-        self.sender_fps.addItems(["15", "24", "30", "60"])
-        self.sender_fps.setCurrentText("30")
-
-        self.sender_port = QSpinBox()
-        self.sender_port.setRange(1, 65535)
-        self.sender_port.setValue(5000)
-
-        settings_row = QHBoxLayout()
-        settings_row.setSpacing(12)
-        for label, control in (
-            ("Çözünürlük:", self.resolution),
-            ("Hedef FPS:", self.sender_fps),
-            ("TCP portu:", self.sender_port),
-        ):
-            setting = QVBoxLayout()
-            setting.setContentsMargins(0, 0, 0, 0)
-            setting.addWidget(QLabel(label))
-            setting.addWidget(control)
-            settings_row.addLayout(setting, stretch=1)
-        layout.addLayout(settings_row)
-
         address_row = QHBoxLayout()
         address_section = QVBoxLayout()
         address_section.setContentsMargins(0, 0, 0, 0)
@@ -304,10 +297,58 @@ class MainWindow(QMainWindow):
         self.stop_button.clicked.connect(self._stop_sender)
         sender_controls.addWidget(self.start_button)
         sender_controls.addWidget(self.stop_button)
+
+        self.resolution = QComboBox()
+        self.resolution.addItem("480p (640 × 480)", (640, 480))
+        self.resolution.addItem("720p (1280 × 720)", (1280, 720))
+        self.resolution.addItem("1080p (1920 × 1080)", (1920, 1080))
+        self.resolution.setCurrentIndex(1)
+        self.resolution.currentIndexChanged.connect(self._probe_camera_fps)
+
+        self.sender_fps = QComboBox()
+        self.sender_fps.addItem("—", None)
+        self.sender_fps.setEnabled(False)
+        self.sender_fps.setToolTip(
+            "FPS değeri seçili kameranın mevcut çözünürlükte verebildiği "
+            "değere sabitlenir ve değiştirilemez."
+        )
+
+        self.sender_port = QSpinBox()
+        self.sender_port.setRange(1, 65535)
+        self.sender_port.setValue(5000)
+
+        resolution_section = QVBoxLayout()
+        resolution_section.setContentsMargins(0, 0, 0, 0)
+        resolution_section.setSpacing(4)
+        resolution_section.addWidget(QLabel("Çözünürlük:"))
+        resolution_section.addWidget(self.resolution)
+        sender_controls.addLayout(resolution_section)
+
+        fps_port_row = QHBoxLayout()
+        fps_port_row.setContentsMargins(0, 0, 0, 0)
+        fps_port_row.setSpacing(8)
+        for label, control in (
+            ("Kamera FPS:", self.sender_fps),
+            ("TCP portu:", self.sender_port),
+        ):
+            setting = QVBoxLayout()
+            setting.setContentsMargins(0, 0, 0, 0)
+            setting.setSpacing(4)
+            setting.addWidget(QLabel(label))
+            setting.addWidget(control)
+            fps_port_row.addLayout(setting, stretch=1)
+        sender_controls.addLayout(fps_port_row)
+
+        self.sender_fps_info = QLabel(
+            "FPS, seçili kameranın verebildiği değere sabitlenir; değiştirilemez."
+        )
+        self.sender_fps_info.setWordWrap(True)
+        self.sender_fps_info.setStyleSheet("color: #9aa3b2; font-size: 11px;")
+        sender_controls.addWidget(self.sender_fps_info)
         sender_controls.addStretch(1)
 
         preview_controls = QWidget()
-        preview_controls.setFixedWidth(170)
+        preview_controls.setFixedWidth(210)
         preview_controls.setLayout(sender_controls)
         preview_row.addWidget(preview_controls)
         layout.addLayout(preview_row, stretch=1)
@@ -321,45 +362,70 @@ class MainWindow(QMainWindow):
         form = QFormLayout()
         form.setSpacing(8)
 
+        host_port_row = QHBoxLayout()
+        host_port_row.setContentsMargins(0, 0, 0, 0)
+        host_port_row.setSpacing(10)
         self.receiver_host = QLineEdit()
         self.receiver_host.setPlaceholderText("Örn. 192.168.1.25")
-        form.addRow("Gönderici IP adresi:", self.receiver_host)
-
+        host_port_row.addWidget(self.receiver_host, stretch=1)
+        host_port_row.addWidget(QLabel("TCP portu:"))
         self.receiver_port = QSpinBox()
         self.receiver_port.setRange(1, 65535)
         self.receiver_port.setValue(5000)
-        form.addRow("TCP portu:", self.receiver_port)
-        self.receiver_pin = QLineEdit()
-        self.receiver_pin.setMaxLength(6)
-        self.receiver_pin.setEchoMode(QLineEdit.EchoMode.Password)
-        self.receiver_pin.setPlaceholderText("6 haneli PIN")
-        form.addRow("Gönderici PIN'i:", self.receiver_pin)
+        self.receiver_port.setFixedWidth(110)
+        host_port_row.addWidget(self.receiver_port)
+        form.addRow("Gönderici IP adresi:", host_port_row)
         layout.addLayout(form)
 
         self.receiver_hint = QLabel()
         self.receiver_hint.setWordWrap(True)
         self.receiver_hint.hide()
+
+        preview_row = QHBoxLayout()
+        preview_row.setSpacing(12)
+        self.receiver_preview = self._make_preview("Alınan görüntü")
+        preview_row.addWidget(self.receiver_preview, stretch=1)
+
+        receiver_controls = QVBoxLayout()
+        receiver_controls.setContentsMargins(0, 0, 0, 0)
+        receiver_controls.setSpacing(8)
         self.receiver_status = QLabel("Bağlı değil.")
         self.receiver_status.setWordWrap(True)
-        layout.addWidget(self.receiver_status)
+        receiver_controls.addWidget(self.receiver_status)
         self.receiver_fps = QLabel("FPS: —")
-        layout.addWidget(self.receiver_fps)
+        receiver_controls.addWidget(self.receiver_fps)
 
-        buttons = QHBoxLayout()
+        pin_section = QVBoxLayout()
+        pin_section.setContentsMargins(0, 0, 0, 0)
+        pin_section.setSpacing(4)
+        pin_section.addWidget(QLabel("Gönderici PIN'i:"))
+        self.receiver_pin = QLineEdit()
+        self.receiver_pin.setMaxLength(6)
+        self.receiver_pin.setEchoMode(QLineEdit.EchoMode.Password)
+        self.receiver_pin.setPlaceholderText("6 haneli PIN")
+        pin_section.addWidget(self.receiver_pin)
+        receiver_controls.addLayout(pin_section)
+
         self.connect_button = QPushButton("Bağlan")
+        self.connect_button.setMinimumHeight(42)
         self.connect_button.clicked.connect(self._start_receiver)
         self.disconnect_button = QPushButton("Bağlantıyı Kes")
         self.disconnect_button.setEnabled(False)
+        self.disconnect_button.setMinimumHeight(42)
         self.disconnect_button.clicked.connect(self._stop_receiver)
         self.obs_preview_button = QPushButton("OBS Önizlemesini Aç")
+        self.obs_preview_button.setMinimumHeight(42)
         self.obs_preview_button.clicked.connect(self._open_obs_preview)
-        buttons.addWidget(self.connect_button)
-        buttons.addWidget(self.disconnect_button)
-        buttons.addWidget(self.obs_preview_button)
-        layout.addLayout(buttons)
+        receiver_controls.addWidget(self.connect_button)
+        receiver_controls.addWidget(self.disconnect_button)
+        receiver_controls.addWidget(self.obs_preview_button)
+        receiver_controls.addStretch(1)
 
-        self.receiver_preview = self._make_preview("Alınan görüntü")
-        layout.addWidget(self.receiver_preview, stretch=1)
+        preview_controls = QWidget()
+        preview_controls.setFixedWidth(210)
+        preview_controls.setLayout(receiver_controls)
+        preview_row.addWidget(preview_controls)
+        layout.addLayout(preview_row, stretch=1)
         return page
 
     @staticmethod
@@ -382,10 +448,17 @@ class MainWindow(QMainWindow):
         return label
 
     def _refresh_cameras(self) -> None:
+        if self._closing:
+            return
         if self._camera_worker is not None and self._camera_worker.isRunning():
             return
         self.camera_select.clear()
         self.camera_select.addItem("Kameralar aranıyor…", None)
+        self._camera_fps_ready = False
+        self._set_sender_fps_placeholder(
+            "—",
+            "Kamera bulunduğunda FPS otomatik olarak kameranın verebildiği değere sabitlenir.",
+        )
         self.start_button.setEnabled(False)
         self.refresh_cameras_button.setEnabled(False)
         self.camera_details.setText("Kamera aygıtları taranıyor…")
@@ -397,6 +470,8 @@ class MainWindow(QMainWindow):
         self._camera_worker.start()
 
     def _cameras_found(self, devices: list) -> None:
+        if self._closing:
+            return
         self.camera_select.clear()
         if not devices:
             self.camera_select.addItem("Kamera bulunamadı", None)
@@ -404,29 +479,37 @@ class MainWindow(QMainWindow):
                 "Kamera bulunamadı. Aygıtın Windows'ta etkin olduğunu doğrulayıp "
                 "Cihazları Yenile'ye basın."
             )
+            self._camera_fps_ready = False
+            self._set_sender_fps_placeholder(
+                "—",
+                "Kamera bulunamadı; FPS değeri belirlenemedi.",
+            )
             self.sender_status.setText("Kamera bulunamadı.")
             return
 
-        for device in devices:
-            backend_name = cv2.videoio_registry.getBackendName(device.backend)
-            details = [f"Bağlantı: {backend_name}"]
-            if device.vid is not None or device.pid is not None:
-                vid = device.vid if device.vid is not None else "—"
-                pid = device.pid if device.pid is not None else "—"
-                details.append(f"VID: {vid} / PID: {pid}")
-            if device.path:
-                details.append(f"Aygıt yolu: {device.path}")
-            self.camera_select.addItem(
-                f"{device.name} ({backend_name})",
-                device,
-            )
-            self.camera_select.setItemData(
-                self.camera_select.count() - 1,
-                "\n".join(details),
-                Qt.ItemDataRole.ToolTipRole,
-            )
+        self.camera_select.blockSignals(True)
+        try:
+            for device in devices:
+                backend_name = cv2.videoio_registry.getBackendName(device.backend)
+                details = [f"Bağlantı: {backend_name}"]
+                if device.vid is not None or device.pid is not None:
+                    vid = device.vid if device.vid is not None else "—"
+                    pid = device.pid if device.pid is not None else "—"
+                    details.append(f"VID: {vid} / PID: {pid}")
+                if device.path:
+                    details.append(f"Aygıt yolu: {device.path}")
+                self.camera_select.addItem(
+                    f"{device.name} ({backend_name})",
+                    device,
+                )
+                self.camera_select.setItemData(
+                    self.camera_select.count() - 1,
+                    "\n".join(details),
+                    Qt.ItemDataRole.ToolTipRole,
+                )
+        finally:
+            self.camera_select.blockSignals(False)
 
-        self.start_button.setEnabled(True)
         self.sender_status.setText(f"{len(devices)} kamera aygıtı bulundu.")
         self._show_camera_details(self.camera_select.currentIndex())
 
@@ -434,6 +517,11 @@ class MainWindow(QMainWindow):
         self.camera_select.clear()
         self.camera_select.addItem("Kamera listesi alınamadı", None)
         self.camera_details.setText(f"Kamera tarama hatası: {message}")
+        self._camera_fps_ready = False
+        self._set_sender_fps_placeholder(
+            "—",
+            "Kamera listesi alınamadığı için FPS değeri belirlenemedi.",
+        )
         self.sender_status.setText("Kamera aygıtları taranamadı.")
 
     def _camera_list_finished(self) -> None:
@@ -453,6 +541,91 @@ class MainWindow(QMainWindow):
             pid = device.pid if device.pid is not None else "—"
             details.append(f"VID: {vid} / PID: {pid}")
         self.camera_details.setText(" | ".join(details))
+        self._probe_camera_fps()
+
+    def _set_sender_fps_placeholder(self, text: str, info: str) -> None:
+        self.sender_fps.clear()
+        self.sender_fps.addItem(text, None)
+        self.sender_fps.setEnabled(False)
+        self.sender_fps_info.setText(info)
+
+    def _probe_camera_fps(self) -> None:
+        if self._closing:
+            return
+        if self._sender_worker is not None and self._sender_worker.isRunning():
+            return
+        device = self.camera_select.currentData()
+        if device is None:
+            self._camera_fps_ready = False
+            self._set_sender_fps_placeholder(
+                "—",
+                "FPS, seçili kameranın verebildiği değere sabitlenir; değiştirilemez.",
+            )
+            self.start_button.setEnabled(False)
+            return
+
+        width, height = self.resolution.currentData()
+        probe = (device.index, width, height, device.backend, device.name)
+        self._camera_fps_ready = False
+        self.start_button.setEnabled(False)
+        self._set_sender_fps_placeholder(
+            "Ölçülüyor…",
+            "Seçili kameranın verebileceği FPS değeri ölçülüyor…",
+        )
+        if (
+            self._camera_fps_probe_worker is not None
+            and self._camera_fps_probe_worker.isRunning()
+        ):
+            self._pending_camera_fps_probe = probe
+            return
+
+        self._pending_camera_fps_probe = None
+        self._start_camera_fps_probe(probe)
+
+    def _start_camera_fps_probe(
+        self,
+        probe: tuple[int, int, int, int, str],
+    ) -> None:
+        worker = CameraFpsWorker(*probe)
+        worker.fps_found.connect(self._camera_fps_found)
+        worker.failed.connect(self._camera_fps_failed)
+        worker.finished.connect(self._camera_fps_probe_finished)
+        self._camera_fps_probe_worker = worker
+        worker.start()
+
+    def _camera_fps_found(self, fps: int) -> None:
+        if self._pending_camera_fps_probe is not None:
+            return
+        self._camera_fps_ready = True
+        self.sender_fps.clear()
+        self.sender_fps.addItem(f"{fps}", fps)
+        self.sender_fps.setEnabled(False)
+        self.sender_fps_info.setText(
+            f"FPS, mevcut kameranın bu çözünürlükte verebildiği {fps} FPS "
+            "değerine sabitlendi; değiştirilemez."
+        )
+        if self._sender_worker is None or not self._sender_worker.isRunning():
+            self.start_button.setEnabled(self.camera_select.currentData() is not None)
+
+    def _camera_fps_failed(self, message: str) -> None:
+        if self._pending_camera_fps_probe is not None:
+            return
+        self._camera_fps_ready = False
+        self._set_sender_fps_placeholder(
+            "—",
+            f"Kamera FPS değeri ölçülemedi: {message}",
+        )
+        self.start_button.setEnabled(False)
+
+    def _camera_fps_probe_finished(self) -> None:
+        self._camera_fps_probe_worker = None
+        if self._closing:
+            self._pending_camera_fps_probe = None
+            return
+        if self._pending_camera_fps_probe is not None:
+            probe = self._pending_camera_fps_probe
+            self._pending_camera_fps_probe = None
+            self._start_camera_fps_probe(probe)
 
     def _show_camera_help(self) -> None:
         QMessageBox.information(
@@ -474,13 +647,17 @@ class MainWindow(QMainWindow):
         if device is None:
             self.sender_status.setText("Önce kullanılabilir bir kamera aygıtı seçin.")
             return
+        fps = self.sender_fps.currentData()
+        if fps is None:
+            self.sender_status.setText("Kamera FPS değeri henüz belirlenmedi.")
+            return
         self.sender_pin.setText("------")
         width, height = self.resolution.currentData()
         self._sender_worker = SenderWorker(
             camera_index=device.index,
             width=width,
             height=height,
-            fps=int(self.sender_fps.currentText()),
+            fps=int(fps),
             quality=80,
             port=self.sender_port.value(),
             camera_backend=device.backend,
@@ -526,7 +703,9 @@ class MainWindow(QMainWindow):
             self.stop_button.setEnabled(False)
 
     def _sender_finished(self) -> None:
-        self.start_button.setEnabled(True)
+        self.start_button.setEnabled(
+            self._camera_fps_ready and self.camera_select.currentData() is not None
+        )
         self.stop_button.setEnabled(False)
         self.sender_pin.setText("------")
         self.copy_pin_button.setEnabled(False)
@@ -576,7 +755,7 @@ class MainWindow(QMainWindow):
             self._open_obs_preview()
             self.receiver_status.setText(
                 f"{message}\nOBS'de OBS Önizlemesini Aç düğmesine basın; "
-                "Pencere Yakalama özelliklerinde 'Pencere Eşleştirme Önceliği "
+                "Pencere Yakalama özelliklerinde 'Pencere Eşleşme Önceliği "
                 "(Window Match Priority)' ayarını mutlaka 'Pencere başlığı "
                 "eşleşmeli (Window title must match)' yapın."
             )
@@ -643,8 +822,20 @@ class MainWindow(QMainWindow):
         label.setPixmap(pixmap)
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._obs_setup_wizard is not None:
+            event.ignore()
+            self._obs_setup_wizard.raise_()
+            self._obs_setup_wizard.activateWindow()
+            return
+        self._closing = True
+        self._pending_camera_fps_probe = None
         if self._camera_worker is not None and self._camera_worker.isRunning():
             self._camera_worker.wait()
+        if (
+            self._camera_fps_probe_worker is not None
+            and self._camera_fps_probe_worker.isRunning()
+        ):
+            self._camera_fps_probe_worker.wait()
         if self._sender_worker is not None and self._sender_worker.isRunning():
             self._sender_worker.requestInterruption()
             self._sender_worker.wait()
@@ -655,16 +846,55 @@ class MainWindow(QMainWindow):
             self.receiver_obs_preview.close()
         event.accept()
 
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        if self._obs_setup_wizard is not None:
+            self._place_obs_setup_wizard()
+
+    def _place_obs_setup_wizard(self) -> None:
+        wizard = self._obs_setup_wizard
+        if wizard is None:
+            return
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        main_geometry = self.frameGeometry()
+        wizard_width = wizard.width()
+        wizard_height = wizard.height()
+        gap = 12
+
+        left = main_geometry.left() - wizard_width - gap
+        right = main_geometry.right() + gap
+        if left >= available.left():
+            x = left
+        elif right + wizard_width <= available.right() + 1:
+            x = right
+        else:
+            x = max(
+                available.left(),
+                min(left, available.right() - wizard_width + 1),
+            )
+        y = max(
+            available.top(),
+            min(
+                main_geometry.top(),
+                available.bottom() - wizard_height + 1,
+            ),
+        )
+        wizard.move(x, y)
+
     def _show_obs_setup_wizard(self) -> None:
         if self._obs_setup_wizard is not None:
             self._obs_setup_wizard.raise_()
             self._obs_setup_wizard.activateWindow()
             return
 
-        wizard = QWizard(self)
+        wizard = OBSSetupWizard(self)
         wizard.setWindowTitle("Discord için OBS kurulumu")
         wizard.setModal(False)
         wizard.setOption(QWizard.WizardOption.IndependentPages, True)
+        wizard.setOption(QWizard.WizardOption.NoCancelButton, True)
         pages = [
             (
                 "Discord için kolay OBS kurulumu",
@@ -719,36 +949,6 @@ class MainWindow(QMainWindow):
             page_layout.addWidget(instruction)
             page_ids.append(wizard.addPage(page))
 
-        def place_wizard_beside_main_window() -> None:
-            screen = self.screen() or QApplication.primaryScreen()
-            if screen is None:
-                return
-            available = screen.availableGeometry()
-            main_geometry = self.frameGeometry()
-            wizard_width = wizard.width()
-            wizard_height = wizard.height()
-            gap = 12
-
-            left = main_geometry.left() - wizard_width - gap
-            right = main_geometry.right() + gap
-            if left >= available.left():
-                x = left
-            elif right + wizard_width <= available.right() + 1:
-                x = right
-            else:
-                x = max(
-                    available.left(),
-                    min(left, available.right() - wizard_width + 1),
-                )
-            y = max(
-                available.top(),
-                min(
-                    main_geometry.top(),
-                    available.bottom() - wizard_height + 1,
-                ),
-            )
-            wizard.move(x, y)
-
         button_labels = (
             (QWizard.WizardButton.BackButton, "Geri"),
             (QWizard.WizardButton.NextButton, "İleri"),
@@ -771,7 +971,7 @@ class MainWindow(QMainWindow):
                 content_size.width() + 18,
                 content_size.height() + 175,
             )
-            place_wizard_beside_main_window()
+            self._place_obs_setup_wizard()
             for button, label in button_labels:
                 wizard.button(button).setText(label)
 

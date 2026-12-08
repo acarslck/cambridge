@@ -9,7 +9,12 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QThread, Signal
 
-from core.camera import MIN_60_FPS, Camera, correct_camera_orientation
+from core.camera import (
+    MIN_60_FPS,
+    Camera,
+    correct_camera_orientation,
+    detect_camera_fps,
+)
 from core.devices import list_cameras
 from core.protocol import authenticate_with_pin, generate_pin, receive_frame
 from core.sender import SenderServer
@@ -25,6 +30,40 @@ class CameraListWorker(QThread):
             self.devices_found.emit(list_cameras())
         except (OSError, RuntimeError, cv2.error) as error:
             self.failed.emit(str(error))
+
+
+class CameraFpsWorker(QThread):
+    fps_found = Signal(int)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        camera_index: int,
+        width: int,
+        height: int,
+        backend: int,
+        camera_name: str,
+    ) -> None:
+        super().__init__()
+        self.camera_index = camera_index
+        self.width = width
+        self.height = height
+        self.backend = backend
+        self.camera_name = camera_name
+
+    def run(self) -> None:
+        try:
+            fps = detect_camera_fps(
+                self.camera_index,
+                self.width,
+                self.height,
+                self.backend,
+                self.camera_name,
+            )
+        except (OSError, RuntimeError, cv2.error) as error:
+            self.failed.emit(str(error))
+        else:
+            self.fps_found.emit(fps)
 
 
 class SenderWorker(QThread):

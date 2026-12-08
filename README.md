@@ -62,7 +62,7 @@ CamBridge açılışında Discord için OBS kurulum sihirbazı gösterilir. CamB
 
 1. CamBridge'de **Alıcı** sekmesine geçip **OBS Önizlemesini Aç** düğmesine tıklayın. Bağlantı kurulduğunda pencere otomatik açılsa da bu düğme onu öne getirir.
 2. OBS **Kaynaklar** bölümünde **+ > Pencere Yakalama** ekleyin. Pencere olarak **CamBridge - Kamera Önizlemesi**'ni seçin; ana CamBridge arayüzünü seçmeyin.
-3. Kaynağın **Özellikler** bölümünde **Pencere Eşleştirme Önceliği (Window Match Priority)** ayarını mutlaka **Pencere başlığı eşleşmeli (Window title must match)** olarak seçin. Bu ayar, OBS'nin aynı uygulamadaki ana CamBridge penceresi yerine kamera önizlemesini yakalamasını sağlar.
+3. Kaynağın **Özellikler** bölümünde **Pencere Eşleşme Önceliği (Window Match Priority)** ayarını mutlaka **Pencere başlığı eşleşmeli (Window title must match)** olarak seçin. Bu ayar, OBS'nin aynı uygulamadaki ana CamBridge penceresi yerine kamera önizlemesini yakalamasını sağlar.
 4. OBS'de **Sanal Kamerayı Başlat**'a basın. Discord kamera ayarlarında **OBS Virtual Camera**'yı seçin.
 
 Önizleme penceresini kapatırsanız Alıcı sekmesindeki **OBS Önizlemesini Aç** düğmesiyle yeniden açın. Yalnızca ekran paylaşımı yapacaksanız OBS gerekmez. Gönderici bilgisayara OBS kurulması gerekmez.

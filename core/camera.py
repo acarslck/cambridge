@@ -15,6 +15,45 @@ def correct_camera_orientation(frame: np.ndarray) -> np.ndarray:
     return cv2.flip(frame, 1)
 
 
+def detect_camera_fps(
+    camera_index: int,
+    width: int,
+    height: int,
+    backend: int = cv2.CAP_ANY,
+    camera_name: str = "camera",
+) -> int:
+    capture = cv2.VideoCapture(camera_index, backend)
+    if not capture.isOpened():
+        capture.release()
+        raise RuntimeError(f"'{camera_name}' açılamadı.")
+
+    try:
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        capture.set(cv2.CAP_PROP_FPS, 60)
+        fps = capture.get(cv2.CAP_PROP_FPS)
+        if fps <= 0:
+            for _ in range(_CAMERA_WARMUP_FRAMES):
+                ok, _frame = capture.read()
+                if not ok:
+                    raise RuntimeError("Kameradan görüntü alınamadı.")
+
+            started = time.monotonic()
+            frame_count = 0
+            while True:
+                ok, _frame = capture.read()
+                if not ok:
+                    raise RuntimeError("Kamera görüntüsü kesildi.")
+                frame_count += 1
+                elapsed = time.monotonic() - started
+                if elapsed >= 1:
+                    fps = frame_count / elapsed
+                    break
+        return max(1, round(fps))
+    finally:
+        capture.release()
+
+
 class Camera:
     """Capture frames continuously while keeping only the newest frame."""
 
