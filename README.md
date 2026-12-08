@@ -5,8 +5,8 @@ bilgisayarda izlemenizi sağlar. İnternet bağlantısı gerekmez.
 
 ## Başlatma
 
-GitHub Releases sayfasında yayımlandığında her iki bilgisayara da `CamBridge.exe`
-dosyasını indirin ve çalıştırın. Python kurmanız gerekmez.
+CamBridge'i Microsoft Store'dan yükleyin. GitHub Releases sayfasında proje
+kaynak kodları ve mağaza yayını için hazırlanan dosya bulunur.
 
 Windows Güvenlik Duvarı izin isterse CamBridge'e yalnızca **Özel ağlarda**
 erişim verin. Genel ağlarda izin vermeyin.

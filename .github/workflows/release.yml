@@ -36,7 +36,7 @@ jobs:
       - name: Run tests
         run: python -m unittest discover -s tests -v
 
-      - name: Build standalone executable
+      - name: Build application for MSIX
         run: >-
           pyinstaller
           --noconfirm
@@ -48,6 +48,11 @@ jobs:
           --add-data "assests;assests"
           --collect-all cv2_enumerate_cameras
           main.py
+
+      - name: Build Microsoft Store MSIX
+        run: >-
+          python msix/build_msix.py
+          --version "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
 
       - name: Prepare release notes
         shell: pwsh
@@ -69,6 +74,6 @@ jobs:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           body_path: release-notes.md
           files: |
-            dist/CamBridge.exe
+            msix/output/CamBridge-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}.msix
             LICENSE
             THIRD_PARTY_NOTICES.md

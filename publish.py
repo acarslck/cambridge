@@ -261,10 +261,9 @@ def main() -> int:
         run_git("push", "origin", tag, capture_output=False)
         print(
             f"\nCamBridge {tag} etiketi gönderildi. GitHub Actions testleri "
-            "çalıştırıp EXE paketini GitHub Release'e ekleyecek."
+            "çalıştırıp MSIX paketini GitHub Release'e ekleyecek."
         )
         print(f"MSIX paketi proje içinde kaydedildi: {msix_path}")
-        print("MSIX paketi GitHub'a gönderilmedi.")
         return 0
     except (
         EOFError,
