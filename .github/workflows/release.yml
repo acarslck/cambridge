@@ -49,11 +49,6 @@ jobs:
           --collect-all cv2_enumerate_cameras
           main.py
 
-      - name: Build Microsoft Store MSIX
-        run: >-
-          python msix/build_msix.py
-          --version "${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
-
       - name: Prepare release notes
         shell: pwsh
         env:
@@ -75,6 +70,5 @@ jobs:
           body_path: release-notes.md
           files: |
             dist/CamBridge.exe
-            dist/CamBridge.msix
             LICENSE
             THIRD_PARTY_NOTICES.md

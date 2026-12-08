@@ -1,4 +1,4 @@
-"""Commit changes, bump the release tag, and trigger the GitHub release build."""
+"""Build local MSIX, commit changes, bump the release tag, and trigger GitHub Actions."""
 
 import re
 import subprocess
@@ -139,6 +139,48 @@ def confirm(prompt: str) -> bool:
     return input(prompt).strip().lower() in ("y", "yes", "e", "evet")
 
 
+def build_local_msix(tag: str) -> Path:
+    if sys.platform != "win32":
+        raise RuntimeError("Yerel MSIX paketi Windows üzerinde oluşturulmalıdır.")
+
+    output_path = BASE_DIR / "msix" / "output" / f"CamBridge-{tag}.msix"
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "PyInstaller",
+            "--noconfirm",
+            "--clean",
+            "--onefile",
+            "--windowed",
+            "--name",
+            "CamBridge",
+            "--icon",
+            "assests/images/camBridge.ico",
+            "--add-data",
+            "assests;assests",
+            "--collect-all",
+            "cv2_enumerate_cameras",
+            "main.py",
+        ],
+        cwd=BASE_DIR,
+        check=True,
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            "msix/build_msix.py",
+            "--version",
+            tag,
+            "--output",
+            str(output_path),
+        ],
+        cwd=BASE_DIR,
+        check=True,
+    )
+    return output_path
+
+
 def main() -> int:
     try:
         branch = run_git("branch", "--show-current")
@@ -203,6 +245,7 @@ def main() -> int:
             print("İşlem iptal edildi.")
             return 0
 
+        msix_path = build_local_msix(tag)
         run_git("push", "-u", "origin", "main", capture_output=False)
         tag_message = "\n".join(
             [f"CamBridge {tag}", "", title, *(f"- {highlight}" for highlight in highlights)]
@@ -218,8 +261,10 @@ def main() -> int:
         run_git("push", "origin", tag, capture_output=False)
         print(
             f"\nCamBridge {tag} etiketi gönderildi. GitHub Actions testleri "
-            "çalıştırıp EXE ve MSIX paketlerini GitHub Release'e ekleyecek."
+            "çalıştırıp EXE paketini GitHub Release'e ekleyecek."
         )
+        print(f"MSIX paketi proje içinde kaydedildi: {msix_path}")
+        print("MSIX paketi GitHub'a gönderilmedi.")
         return 0
     except (
         EOFError,

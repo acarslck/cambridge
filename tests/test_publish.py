@@ -1,15 +1,33 @@
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from PIL import Image
 
-from publish import generate_release_notes, next_version, parse_tag
+from publish import build_local_msix, generate_release_notes, next_version, parse_tag
 from msix.build_msix import parse_version, write_logo_assets
 
 
 class ReleaseVersionTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "MSIX is Windows-only")
+    def test_local_msix_build_command_saves_versioned_file_in_project(self):
+        with patch("publish.subprocess.run") as run:
+            output_path = build_local_msix("v1.2.3")
+
+        self.assertEqual(
+            output_path,
+            Path(__file__).resolve().parents[1]
+            / "msix"
+            / "output"
+            / "CamBridge-v1.2.3.msix",
+        )
+        self.assertEqual(run.call_count, 2)
+        self.assertIn("--version", run.call_args.args[0])
+        self.assertIn("--output", run.call_args.args[0])
+
     def test_parse_tag_rejects_non_release_tags(self):
         self.assertEqual(parse_tag("v1.2.3"), (1, 2, 3))
         self.assertIsNone(parse_tag("release-1.2.3"))

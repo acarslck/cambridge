@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ICON = ROOT / "assests" / "images" / "camBridge.ico"
 MANIFEST_TEMPLATE = ROOT / "msix" / "AppxManifest.xml"
 STAGING_DIR = ROOT / "build" / "msix"
-PACKAGE_PATH = ROOT / "dist" / "CamBridge.msix"
+OUTPUT_DIR = ROOT / "msix" / "output"
 VERSION_PATTERN = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 
 
@@ -75,7 +75,7 @@ def write_logo_assets(asset_dir: Path) -> None:
         canvas.save(asset_dir / name, format="PNG")
 
 
-def build(version: str) -> Path:
+def build(version: str, output_path: Path | None = None) -> Path:
     package_version = parse_version(version)
     executable = ROOT / "dist" / "CamBridge.exe"
     if not executable.is_file():
@@ -96,7 +96,10 @@ def build(version: str) -> Path:
         encoding="utf-8",
     )
 
-    PACKAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    if output_path is None:
+        version_name = ".".join(package_version.split(".")[:3])
+        output_path = OUTPUT_DIR / f"CamBridge-v{version_name}.msix"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         [
             str(find_makeappx()),
@@ -104,20 +107,25 @@ def build(version: str) -> Path:
             "/d",
             str(STAGING_DIR),
             "/p",
-            str(PACKAGE_PATH),
+            str(output_path),
             "/o",
         ],
         check=True,
     )
-    return PACKAGE_PATH
+    return output_path
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True, help="Release tag, e.g. v1.2.3")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        help="Output file path (defaults to msix/output/CamBridge-vX.Y.Z.msix)",
+    )
     args = parser.parse_args()
     try:
-        output = build(args.version)
+        output = build(args.version, args.output)
     except (FileNotFoundError, OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"[Hata] {error}\n")
     print(f"MSIX paketi oluşturuldu: {output}")
