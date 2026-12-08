@@ -1,4 +1,5 @@
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -32,6 +33,18 @@ class ReleaseVersionTests(unittest.TestCase):
 
 
 class MsixVersionTests(unittest.TestCase):
+    def test_manifest_orders_restricted_capability_before_device_capability(self):
+        manifest_path = Path(__file__).parents[1] / "msix" / "AppxManifest.xml"
+        root = ET.parse(manifest_path).getroot()
+        namespace = "{http://schemas.microsoft.com/appx/manifest/foundation/windows10}"
+        capabilities = root.find(f"{namespace}Capabilities")
+
+        self.assertIsNotNone(capabilities)
+        self.assertEqual(
+            [element.attrib["Name"] for element in capabilities],
+            ["runFullTrust", "webcam"],
+        )
+
     def test_store_version_is_four_part_and_validated(self):
         self.assertEqual(parse_version("v1.2.3"), "1.2.3.0")
         with self.assertRaises(ValueError):
