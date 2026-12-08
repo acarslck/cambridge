@@ -1,0 +1,4 @@
+opencv-python>=4.8
+numpy>=1.24
+PySide6-Essentials>=6.5
+cv2-enumerate-cameras>=1.4
