@@ -6,7 +6,7 @@ module.exports = {
       name: "cambridge-privacy-site",
       script: path.join(__dirname, "site", "start.js"),
       args: ["--pull"],
-      interpreter: process.execPath,
+      interpreter: "node",
       instances: 1,
       exec_mode: "fork",
       env: {
