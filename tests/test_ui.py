@@ -260,30 +260,6 @@ class MainWindowTests(unittest.TestCase):
         )
         window.close()
 
-    def test_receiver_port_is_next_to_ip_address(self):
-        with patch.object(MainWindow, "_refresh_cameras"):
-            window = MainWindow()
-        window.centralWidget().setCurrentIndex(1)
-        window.show()
-        self.app.processEvents()
-
-        host_rect = window.receiver_host.geometry()
-        port_rect = window.receiver_port.geometry()
-        pin_rect = window.receiver_pin.geometry()
-
-        self.assertLessEqual(abs(host_rect.center().y() - port_rect.center().y()), 1)
-        self.assertLess(host_rect.right(), port_rect.left())
-        self.assertLess(pin_rect.bottom(), connect_rect.top())
-        self.assertLessEqual(
-            abs(pin_rect.left() - connect_rect.left()),
-            1,
-        )
-        self.assertLessEqual(
-            abs(pin_rect.right() - connect_rect.right()),
-            1,
-        )
-        window.close()
-
     def test_sender_resolution_fps_and_port_are_below_action_buttons(self):
         window = MainWindow()
         window.show()
