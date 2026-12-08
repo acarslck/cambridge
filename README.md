@@ -89,6 +89,18 @@ Görüntü aktarımı doğrudan iki bilgisayar arasında yerel ağ üzerinden ya
 
 Gizlilik politikası: [cambridge.kontrolde.com/privacy](https://cambridge.kontrolde.com/privacy)
 
+## 🌐 Web Sitesini Çalıştırma
+
+Web sitesi `site` klasöründe npm paketi olarak çalışır. `npm start` önce siteyi derler, sonra `4173` portunda sunar:
+
+```powershell
+cd site
+npm install
+npm start
+```
+
+PM2 ile çalıştırmak için depo kök dizininde `pm2 start ecosystem.config.cjs` komutunu kullanın. Her başlatmada önce `git pull` ile güncel sürüm alınır, ardından site derlenip başlatılır. PM2 başlangıç dosyasını doğrudan çalıştırdığı için ek bir konsol/shell açılmaz.
+
 ## 📜 Lisans ve Katkı
 
 CamBridge, [MIT Lisansı](LICENSE) kapsamında yayımlanır. Üçüncü taraf bileşenlerin lisansları için [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) dosyasına bakın. Hata bildirimleri ve katkılar için [GitHub deposunu](https://github.com/acarslck/cambridge) ziyaret edebilirsiniz.
