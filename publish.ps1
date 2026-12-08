@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Push-Location $repoRoot
@@ -41,28 +41,28 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Stage edilmiş dosyalar listelenemedi."
     }
-    if (-not $stagedFiles) {
-        Write-Host "Gönderilecek yeni değişiklik yok."
-        return
-    }
+    if ($stagedFiles) {
+        Write-Host "Commit edilecek dosyalar:"
+        $stagedFiles
+        $message = Read-Host "Commit mesajı (boş bırakırsanız varsayılan kullanılır)"
+        if ([string]::IsNullOrWhiteSpace($message)) {
+            $message = "Prepare CamBridge for GitHub release"
+        }
 
-    Write-Host "Commit edilecek dosyalar:"
-    $stagedFiles
-    $message = Read-Host "Commit mesajı (boş bırakırsanız varsayılan kullanılır)"
-    if ([string]::IsNullOrWhiteSpace($message)) {
-        $message = "Prepare CamBridge for GitHub release"
+        git commit -m $message
+        if ($LASTEXITCODE -ne 0) {
+            throw "Commit oluşturulamadı."
+        }
     }
-
-    git commit -m $message
-    if ($LASTEXITCODE -ne 0) {
-        throw "Commit oluşturulamadı."
+    else {
+        Write-Host "Yeni kaynak değişikliği yok; commit ve push atlandı."
     }
 
     git push -u origin main
     if ($LASTEXITCODE -ne 0) {
         throw "main dalı push edilemedi."
     }
-    Write-Host "Kaynak kod GitHub'a gönderildi."
+    Write-Host "main dalı GitHub ile eşitlendi."
 
     $tag = Read-Host "Release yayımlamak için etiket girin (ör. v1.0.0); atlamak için boş bırakın"
     if ([string]::IsNullOrWhiteSpace($tag)) {
@@ -73,24 +73,49 @@ try {
         throw "Etiket v1.0.0 biçiminde olmalı."
     }
 
-    $existingTag = git tag --list $tag
+    $localTag = git tag --list $tag
     if ($LASTEXITCODE -ne 0) {
         throw "Yerel etiketler kontrol edilemedi."
     }
-    if ($existingTag) {
-        throw "Bu etiket zaten yerelde var: $tag"
+
+    $remoteTag = git ls-remote --tags origin "refs/tags/$tag"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Uzak etiketler kontrol edilemedi."
     }
 
-    git tag $tag
-    if ($LASTEXITCODE -ne 0) {
-        throw "Release etiketi oluşturulamadı."
+    if (-not $remoteTag) {
+        if (-not $localTag) {
+            git tag $tag
+            if ($LASTEXITCODE -ne 0) {
+                throw "Release etiketi oluşturulamadı."
+            }
+        }
+        git push origin $tag
+        if ($LASTEXITCODE -ne 0) {
+            throw "Etiket push edilemedi. Yerel etiket: $tag"
+        }
+        Write-Host "Etiket gönderildi; GitHub Actions derlemesi birkaç dakika sürebilir."
     }
-    git push origin $tag
-    if ($LASTEXITCODE -ne 0) {
-        throw "Etiket push edilemedi. Yerel etiket: $tag"
-    }
+    else {
+        if (-not $localTag) {
+            git fetch origin "refs/tags/${tag}:refs/tags/${tag}"
+            if ($LASTEXITCODE -ne 0) {
+                throw "Mevcut uzak etiket indirilemedi: $tag"
+            }
+        }
 
-    Write-Host "Etiket gönderildi. GitHub Actions Windows .exe dosyasını oluşturup Release'i yayımlayacak."
+        if (Get-Command gh -ErrorAction SilentlyContinue) {
+            gh workflow run release.yml --ref main --field "tag=$tag"
+            if ($LASTEXITCODE -ne 0) {
+                throw "GitHub Actions iş akışı başlatılamadı."
+            }
+            Write-Host "Mevcut etiket için GitHub Actions yeniden başlatıldı."
+        }
+        else {
+            Write-Host "Etiket GitHub'da zaten var: $tag"
+            Write-Host "Yeniden derlemek için GitHub > Actions > Build Windows release > Run workflow bölümünü açın ve bu etiketi girin."
+        }
+    }
 }
 finally {
     Pop-Location
