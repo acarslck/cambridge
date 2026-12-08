@@ -31,6 +31,7 @@ const server = spawn(
   {
     cwd: siteDirectory,
     stdio: "inherit",
+    windowsHide: true,
   },
 );
 
