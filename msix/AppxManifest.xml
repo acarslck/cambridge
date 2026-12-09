@@ -12,7 +12,7 @@
     ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>CamBridge</DisplayName>
-    <PublisherDisplayName>Byacar</PublisherDisplayName>
+    <PublisherDisplayName>acarslck</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   <Dependencies>
