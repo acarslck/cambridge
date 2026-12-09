@@ -5,12 +5,18 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QIcon, QImage, QPixmap
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import (
+    QCloseEvent,
+    QDesktopServices,
+    QIcon,
+    QImage,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
-    QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -37,15 +43,62 @@ from utils.network import local_ip
 
 
 class OBSSetupWizard(QWizard):
-    def reject(self) -> None:
-        # The setup wizard can be dismissed only from its Finish button.
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._warning_active = False
+        self._on_warning_changed = None
+        self._completion_warning = QLabel(
+            "Uygulamayı kapatmadan önce sihirbazı tamamlayıp Tamam'a basın.",
+            self,
+        )
+        self._completion_warning.setWordWrap(True)
+        self._completion_warning.setMaximumWidth(500)
+        self._completion_warning.setStyleSheet(
+            "QLabel {"
+            " padding: 8px 10px;"
+            " border: 1px solid #d99b26;"
+            " border-radius: 7px;"
+            " background: #2e2618;"
+            " color: #f6d58e;"
+            " font-weight: 600;"
+            "}"
+        )
+        self._completion_warning.hide()
+
+    def attach_warning_to_current_page(self) -> None:
+        if not self._warning_active:
+            return
+        page = self.currentPage()
+        if page is None:
+            return
+        page_layout = page.layout()
+        if isinstance(page_layout, QVBoxLayout):
+            if page_layout.indexOf(self._completion_warning) < 0:
+                page_layout.insertWidget(0, self._completion_warning)
+            self._completion_warning.show()
+
+    def _bring_to_front(self) -> None:
+        self.show()
         self.raise_()
         self.activateWindow()
+        QApplication.alert(self)
+
+    def emphasize_completion(self) -> None:
+        was_active = self._warning_active
+        self._warning_active = True
+        self.attach_warning_to_current_page()
+        if not was_active and self._on_warning_changed is not None:
+            self._on_warning_changed()
+        self._bring_to_front()
+        QTimer.singleShot(0, self._bring_to_front)
+
+    def reject(self) -> None:
+        # The setup wizard can be dismissed only from its Finish button.
+        self.emphasize_completion()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         event.ignore()
-        self.raise_()
-        self.activateWindow()
+        self.emphasize_completion()
 
 
 class MainWindow(QMainWindow):
@@ -90,8 +143,8 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _minimal_stylesheet() -> str:
         image_dir = Path(__file__).resolve().parents[1] / "assests" / "images"
-        down_arrow = (image_dir / "chevron-down.svg").as_posix()
-        up_arrow = (image_dir / "chevron-up.svg").as_posix()
+        down_arrow = (image_dir / "chevron-down.png").as_posix()
+        up_arrow = (image_dir / "chevron-up.png").as_posix()
         return """
             QMainWindow, QWidget {
                 background: #171a20;
@@ -189,7 +242,7 @@ class MainWindow(QMainWindow):
                 font-weight: 700;
                 color: #adb4c0;
             }
-            QLabel#senderStatus {
+            QLabel#senderStatus, QLabel#receiverStatus {
                 min-height: 42px;
                 padding: 8px 10px;
                 border: 1px solid #343a46;
@@ -206,10 +259,15 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(8)
-        form = QFormLayout()
-        form.setSpacing(8)
+        form = QGridLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(10)
+        form.setVerticalSpacing(8)
+        form.setColumnStretch(1, 1)
+        label_align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 
         camera_row = QHBoxLayout()
+        camera_row.setContentsMargins(0, 0, 0, 0)
         self.camera_select = QComboBox()
         self.camera_select.addItem("Kameralar aranıyor…", None)
         self.camera_select.currentIndexChanged.connect(self._show_camera_details)
@@ -223,53 +281,73 @@ class MainWindow(QMainWindow):
         self.show_camera_help_button.setFixedSize(42, 42)
         self.show_camera_help_button.clicked.connect(self._show_camera_help)
         camera_row.addWidget(self.show_camera_help_button)
-        form.addRow("Kamera aygıtı:", camera_row)
+        form.addWidget(QLabel("Kamera aygıtı:"), 0, 0, label_align)
+        form.addLayout(camera_row, 0, 1)
 
         self.camera_details = QLabel("Cihaz bilgisi bekleniyor.")
         self.camera_details.setWordWrap(True)
-        form.addRow("Aygıt bilgisi:", self.camera_details)
-        layout.addLayout(form)
+        form.addWidget(QLabel("Aygıt bilgisi:"), 1, 0, label_align)
+        form.addWidget(self.camera_details, 1, 1)
 
-        address_row = QHBoxLayout()
-        address_section = QVBoxLayout()
-        address_section.setContentsMargins(0, 0, 0, 0)
-        address_section.addWidget(QLabel("Alıcıda kullanılacak IP adresi:"))
+        copy_icon = QIcon(
+            str(
+                Path(__file__).resolve().parents[1]
+                / "assests"
+                / "images"
+                / "copy.png"
+            )
+        )
+
+        address_controls = QHBoxLayout()
+        address_controls.setContentsMargins(0, 0, 0, 0)
+        address_controls.setSpacing(4)
         self.local_address = QLineEdit(local_ip())
         self.local_address.setReadOnly(True)
-        self.local_address.setFixedHeight(42)
-        address_controls = QHBoxLayout()
-        address_controls.addWidget(self.local_address)
-        self.copy_address_button = QPushButton("IP'yi Kopyala")
-        self.copy_address_button.setFixedSize(110, 42)
+        self.local_address.setFixedHeight(40)
+        address_controls.addWidget(self.local_address, stretch=1)
+        self.copy_address_button = QPushButton(copy_icon, "")
+        self.copy_address_button.setFixedSize(38, 40)
+        self.copy_address_button.setIconSize(QSize(18, 18))
+        self.copy_address_button.setToolTip("IP adresini kopyala")
+        self.copy_address_button.setAccessibleName("IP'yi Kopyala")
         self.copy_address_button.clicked.connect(
             lambda: QApplication.clipboard().setText(self.local_address.text())
         )
         address_controls.addWidget(self.copy_address_button)
-        address_section.addLayout(address_controls)
-        address_row.addLayout(address_section, stretch=1)
-
-        pin_section = QVBoxLayout()
-        pin_section.setContentsMargins(0, 0, 0, 0)
-        pin_section.addWidget(QLabel("Bağlantı PIN'i:"))
-        pin_controls = QHBoxLayout()
+        address_controls.addSpacing(6)
+        address_controls.addWidget(QLabel("Port:"))
+        self.sender_port = QSpinBox()
+        self.sender_port.setRange(1, 65535)
+        self.sender_port.setValue(5000)
+        self.sender_port.setFixedWidth(88)
+        address_controls.addWidget(self.sender_port)
+        address_controls.addSpacing(6)
+        address_controls.addWidget(QLabel("PIN:"))
         self.sender_pin = QLineEdit("------")
         self.sender_pin.setReadOnly(True)
         self.sender_pin.setMaxLength(6)
-        self.sender_pin.setFixedSize(150, 42)
+        self.sender_pin.setFixedSize(88, 40)
         self.sender_pin.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.sender_pin.setStyleSheet("font-size: 18px; font-weight: bold;")
-        pin_controls.addWidget(self.sender_pin)
-        self.copy_pin_button = QPushButton("PIN'i Kopyala")
-        self.copy_pin_button.setFixedSize(110, 42)
+        self.sender_pin.setStyleSheet("font-size: 17px; font-weight: bold;")
+        address_controls.addWidget(self.sender_pin)
+        self.copy_pin_button = QPushButton(copy_icon, "")
+        self.copy_pin_button.setFixedSize(38, 40)
+        self.copy_pin_button.setIconSize(QSize(18, 18))
+        self.copy_pin_button.setToolTip("PIN'i kopyala")
+        self.copy_pin_button.setAccessibleName("PIN'i Kopyala")
         self.copy_pin_button.setEnabled(False)
         self.copy_pin_button.clicked.connect(
             lambda: QApplication.clipboard().setText(self.sender_pin.text())
         )
-        pin_controls.addWidget(self.copy_pin_button)
-        pin_section.addLayout(pin_controls)
-        address_row.addSpacing(12)
-        address_row.addLayout(pin_section)
-        layout.addLayout(address_row)
+        address_controls.addWidget(self.copy_pin_button)
+        form.addWidget(
+            QLabel("Alıcıda kullanılacak IP adresi:"),
+            2,
+            0,
+            label_align,
+        )
+        form.addLayout(address_controls, 2, 1)
+        layout.addLayout(form)
 
         preview_row = QHBoxLayout()
         preview_row.setSpacing(12)
@@ -313,10 +391,6 @@ class MainWindow(QMainWindow):
             "değere sabitlenir ve değiştirilemez."
         )
 
-        self.sender_port = QSpinBox()
-        self.sender_port.setRange(1, 65535)
-        self.sender_port.setValue(5000)
-
         resolution_section = QVBoxLayout()
         resolution_section.setContentsMargins(0, 0, 0, 0)
         resolution_section.setSpacing(4)
@@ -324,20 +398,12 @@ class MainWindow(QMainWindow):
         resolution_section.addWidget(self.resolution)
         sender_controls.addLayout(resolution_section)
 
-        fps_port_row = QHBoxLayout()
-        fps_port_row.setContentsMargins(0, 0, 0, 0)
-        fps_port_row.setSpacing(8)
-        for label, control in (
-            ("Kamera FPS:", self.sender_fps),
-            ("TCP portu:", self.sender_port),
-        ):
-            setting = QVBoxLayout()
-            setting.setContentsMargins(0, 0, 0, 0)
-            setting.setSpacing(4)
-            setting.addWidget(QLabel(label))
-            setting.addWidget(control)
-            fps_port_row.addLayout(setting, stretch=1)
-        sender_controls.addLayout(fps_port_row)
+        fps_section = QVBoxLayout()
+        fps_section.setContentsMargins(0, 0, 0, 0)
+        fps_section.setSpacing(4)
+        fps_section.addWidget(QLabel("Kamera FPS:"))
+        fps_section.addWidget(self.sender_fps)
+        sender_controls.addLayout(fps_section)
 
         self.sender_fps_info = QLabel(
             "FPS, seçili kameranın verebildiği değere sabitlenir; değiştirilemez."
@@ -359,8 +425,11 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(8)
-        form = QFormLayout()
-        form.setSpacing(8)
+        form = QGridLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(10)
+        form.setVerticalSpacing(8)
+        form.setColumnStretch(1, 1)
 
         host_port_row = QHBoxLayout()
         host_port_row.setContentsMargins(0, 0, 0, 0)
@@ -374,7 +443,13 @@ class MainWindow(QMainWindow):
         self.receiver_port.setValue(5000)
         self.receiver_port.setFixedWidth(110)
         host_port_row.addWidget(self.receiver_port)
-        form.addRow("Gönderici IP adresi:", host_port_row)
+        form.addWidget(
+            QLabel("Gönderici IP adresi:"),
+            0,
+            0,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        )
+        form.addLayout(host_port_row, 0, 1)
         layout.addLayout(form)
 
         self.receiver_hint = QLabel()
@@ -390,6 +465,7 @@ class MainWindow(QMainWindow):
         receiver_controls.setContentsMargins(0, 0, 0, 0)
         receiver_controls.setSpacing(8)
         self.receiver_status = QLabel("Bağlı değil.")
+        self.receiver_status.setObjectName("receiverStatus")
         self.receiver_status.setWordWrap(True)
         receiver_controls.addWidget(self.receiver_status)
         self.receiver_fps = QLabel("FPS: —")
@@ -532,15 +608,7 @@ class MainWindow(QMainWindow):
         device = self.camera_select.itemData(index)
         if device is None:
             return
-        details = [
-            f"Aygıt: {device.name}",
-            f"Bağlantı: {cv2.videoio_registry.getBackendName(device.backend)}",
-        ]
-        if device.vid is not None or device.pid is not None:
-            vid = device.vid if device.vid is not None else "—"
-            pid = device.pid if device.pid is not None else "—"
-            details.append(f"VID: {vid} / PID: {pid}")
-        self.camera_details.setText(" | ".join(details))
+        self.camera_details.setText(f"{device.name} seçili.")
         self._probe_camera_fps()
 
     def _set_sender_fps_placeholder(self, text: str, info: str) -> None:
@@ -824,8 +892,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._obs_setup_wizard is not None:
             event.ignore()
-            self._obs_setup_wizard.raise_()
-            self._obs_setup_wizard.activateWindow()
+            self._obs_setup_wizard.emphasize_completion()
             return
         self._closing = True
         self._pending_camera_fps_probe = None
@@ -937,16 +1004,31 @@ class MainWindow(QMainWindow):
             ),
         ]
         page_ids = []
-        for title, description in pages:
+        for index, (title, description) in enumerate(pages):
             page = QWizardPage()
             page.setTitle(title)
             page.setProperty("instruction", description)
             page_layout = QVBoxLayout(page)
-            page_layout.setContentsMargins(0, 0, 0, 0)
+            page_layout.setContentsMargins(14, 8, 14, 6)
+            page_layout.setSpacing(12)
             instruction = QLabel(description)
             instruction.setWordWrap(True)
             instruction.setMaximumWidth(500)
+            instruction.setStyleSheet("line-height: 1.4;")
             page_layout.addWidget(instruction)
+            if index == 0:
+                obs_download_button = QPushButton("OBS Studio'yu İndir")
+                obs_download_button.setMinimumHeight(34)
+                obs_download_button.clicked.connect(
+                    lambda: QDesktopServices.openUrl(
+                        QUrl("https://obsproject.com/tr/download")
+                    )
+                )
+                page_layout.addWidget(
+                    obs_download_button,
+                    alignment=Qt.AlignmentFlag.AlignLeft,
+                )
+                wizard.obs_download_button = obs_download_button
             page_ids.append(wizard.addPage(page))
 
         button_labels = (
@@ -965,6 +1047,7 @@ class MainWindow(QMainWindow):
                 page = wizard.page(page_ids[0])
             if page is None:
                 return
+            wizard.attach_warning_to_current_page()
             page_layout = page.layout()
             content_size = page_layout.sizeHint()
             wizard.setFixedSize(
@@ -974,6 +1057,8 @@ class MainWindow(QMainWindow):
             self._place_obs_setup_wizard()
             for button, label in button_labels:
                 wizard.button(button).setText(label)
+
+        wizard._on_warning_changed = resize_to_current_page
 
         wizard.currentIdChanged.connect(
             lambda page_id: QTimer.singleShot(

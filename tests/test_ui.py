@@ -50,7 +50,7 @@ class MainWindowTests(unittest.TestCase):
         self.assertFalse(wizard.isModal())
         self.assertEqual(wizard.minimumSize(), wizard.maximumSize())
         initial_size = wizard.size()
-        self.assertLess(wizard.height(), 300)
+        self.assertLess(wizard.height(), 350)
         wizard.next()
         self.app.processEvents()
         self.assertLess(wizard.height(), 300)
@@ -85,6 +85,15 @@ class MainWindowTests(unittest.TestCase):
         self.assertIn("OBS Önizlemesini Aç", page_text)
         self.assertIn("Pencere başlığı eşleşmeli", page_text)
         self.assertIn("OBS Virtual Camera", page_text)
+        wizard.setCurrentId(page_ids[0])
+        self.app.processEvents()
+        with patch("ui.main_window.QDesktopServices.openUrl") as open_url:
+            wizard.obs_download_button.click()
+        open_url.assert_called_once()
+        self.assertEqual(
+            open_url.call_args.args[0].toString(),
+            "https://obsproject.com/tr/download",
+        )
         wizard.accept()
         window.close()
 
@@ -104,13 +113,21 @@ class MainWindowTests(unittest.TestCase):
             old_wizard_position,
         )
 
+        self.assertTrue(wizard._completion_warning.isHidden())
+        height_before_warning = wizard.height()
+
         wizard.close()
         self.app.processEvents()
         self.assertTrue(wizard.isVisible())
+        self.assertTrue(wizard._completion_warning.isVisible())
+        self.assertIs(wizard._completion_warning.window(), wizard)
+        self.assertLess(wizard.height(), height_before_warning + 110)
 
         window.close()
         self.app.processEvents()
         self.assertTrue(window.isVisible())
+        self.assertTrue(wizard._completion_warning.isVisible())
+        self.assertIn("tamamlayıp", wizard._completion_warning.text())
 
         wizard.accept()
         self.app.processEvents()
@@ -173,6 +190,10 @@ class MainWindowTests(unittest.TestCase):
             window._cameras_found([device])
 
         start_probe.assert_called_once_with((0, 1280, 720, 0, "TestCam"))
+        self.assertEqual(window.camera_details.text(), "TestCam seçili.")
+        self.assertNotIn("VID", window.camera_details.text())
+        self.assertNotIn("PID", window.camera_details.text())
+        self.assertNotIn("Bağlantı", window.camera_details.text())
         self.assertFalse(window.start_button.isEnabled())
 
         window._camera_fps_found(30)
@@ -260,7 +281,7 @@ class MainWindowTests(unittest.TestCase):
         )
         window.close()
 
-    def test_sender_resolution_fps_and_port_are_below_action_buttons(self):
+    def test_sender_resolution_and_fps_are_below_action_buttons(self):
         window = MainWindow()
         window.show()
         self.app.processEvents()
@@ -268,13 +289,9 @@ class MainWindowTests(unittest.TestCase):
         stop_bottom = window.stop_button.geometry().bottom()
         resolution_rect = window.resolution.geometry()
         fps_rect = window.sender_fps.geometry()
-        port_rect = window.sender_port.geometry()
 
         self.assertGreater(resolution_rect.top(), stop_bottom)
         self.assertGreater(fps_rect.top(), resolution_rect.bottom())
-        self.assertGreater(port_rect.top(), resolution_rect.bottom())
-        self.assertLessEqual(abs(fps_rect.center().y() - port_rect.center().y()), 1)
-        self.assertLess(fps_rect.center().x(), port_rect.center().x())
         self.assertLessEqual(
             abs(resolution_rect.left() - window.stop_button.geometry().left()),
             1,
@@ -284,7 +301,7 @@ class MainWindowTests(unittest.TestCase):
             1,
         )
         self.assertLessEqual(
-            port_rect.bottom(),
+            fps_rect.bottom(),
             window.stop_button.parentWidget().height(),
         )
         window.close()
@@ -326,6 +343,11 @@ class MainWindowTests(unittest.TestCase):
     def test_sender_ip_can_be_copied(self):
         window = MainWindow()
 
+        self.assertEqual(window.copy_address_button.text(), "")
+        self.assertFalse(window.copy_address_button.icon().isNull())
+        self.assertEqual(window.copy_pin_button.text(), "")
+        self.assertFalse(window.copy_pin_button.icon().isNull())
+
         window.copy_address_button.click()
 
         self.assertEqual(
@@ -334,12 +356,52 @@ class MainWindowTests(unittest.TestCase):
         )
         window.close()
 
+    def test_sender_ip_label_is_left_of_ip_input(self):
+        from PySide6.QtWidgets import QLabel
+
+        with patch.object(MainWindow, "_refresh_cameras"):
+            window = MainWindow()
+        window.show()
+        self.app.processEvents()
+
+        ip_label = next(
+            label
+            for label in window.findChildren(QLabel)
+            if label.text() == "Alıcıda kullanılacak IP adresi:"
+        )
+        label_rect = ip_label.geometry()
+        input_rect = window.local_address.geometry()
+        port_rect = window.sender_port.geometry()
+        pin_rect = window.sender_pin.geometry()
+
+        self.assertLessEqual(abs(label_rect.center().y() - input_rect.center().y()), 2)
+        self.assertLess(label_rect.right(), input_rect.left())
+        self.assertLessEqual(abs(input_rect.center().y() - port_rect.center().y()), 2)
+        self.assertLess(input_rect.right(), port_rect.left())
+        self.assertLessEqual(abs(port_rect.center().y() - pin_rect.center().y()), 2)
+        self.assertLess(port_rect.right(), pin_rect.left())
+        window.close()
+
     def test_project_logo_is_used_as_window_icon(self):
         window = MainWindow()
 
         self.assertFalse(window.windowIcon().isNull())
         self.assertFalse(self.app.windowIcon().isNull())
         window.close()
+
+    def test_stylesheet_arrow_icons_are_png_and_loadable(self):
+        import re
+        from pathlib import Path
+        from PySide6.QtGui import QPixmap
+
+        stylesheet = MainWindow._minimal_stylesheet()
+        urls = re.findall(r'url\("([^"]+)"\)', stylesheet)
+
+        self.assertEqual(len(urls), 3)
+        for url in urls:
+            self.assertTrue(url.endswith(".png"), f"Expected PNG icon, got {url}")
+            self.assertTrue(Path(url).is_file(), f"Missing icon: {url}")
+            self.assertFalse(QPixmap(url).isNull(), f"Failed to load icon: {url}")
 
     def test_receiver_reports_closed_broadcast_instead_of_timeout(self):
         worker = ReceiverWorker("192.168.1.25", 5000, "123456")
